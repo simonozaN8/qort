@@ -20,5 +20,6 @@
   ],
   "[typescript]": {
     "editor.defaultFormatter": "denoland.vscode-deno"
-  }
+  },
+  "dart.flutterSdkPath": ".fvm/versions/3.41.6"
 }

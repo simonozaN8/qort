@@ -18,7 +18,8 @@ class BlitzService {
           'blitz_participants(count)',
         )
         .gt('expires_at', DateTime.now().toUtc().toIso8601String())
-        .inFilter('status', ['open', 'in_progress']);
+        .inFilter('status', ['open', 'in_progress'])
+        .eq('visibility', 'open');
 
     if (sport != null && sport.isNotEmpty && sport != 'VISI') {
       query = query.eq('sport', sport);
@@ -30,6 +31,59 @@ class BlitzService {
         .toList();
   }
 
+  /// Mano lobby (host arba dalyvis) — visi visibility tipai.
+  static Future<List<Map<String, dynamic>>> loadMyLobbies() async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return [];
+
+    const lobbySelect =
+        '*, host_profile:profiles!host_id(nickname, photo_url), '
+        'blitz_participants(count)';
+
+    final hosted = await _client
+        .from('blitz_lobbies')
+        .select(lobbySelect)
+        .eq('host_id', userId)
+        .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+        .inFilter('status', ['open', 'in_progress', 'pending_payment']);
+
+    final participatedData = await _client
+        .from('blitz_participants')
+        .select('blitz_lobbies!inner($lobbySelect)')
+        .eq('user_id', userId);
+
+    final allLobbies = <String, Map<String, dynamic>>{};
+
+    for (final row in hosted as List) {
+      final lobby = Map<String, dynamic>.from(row as Map);
+      allLobbies[lobby['id'].toString()] = lobby;
+    }
+
+    for (final entry in participatedData as List) {
+      final raw = entry['blitz_lobbies'];
+      if (raw is Map) {
+        final lobby = Map<String, dynamic>.from(raw);
+        allLobbies[lobby['id'].toString()] = lobby;
+      }
+    }
+
+    final now = DateTime.now().toUtc();
+    final result = allLobbies.values.where((l) {
+      final exp = l['expires_at']?.toString();
+      if (exp == null) return false;
+      final expDate = DateTime.tryParse(exp);
+      if (expDate == null || expDate.isBefore(now)) return false;
+      return l['status']?.toString() != 'finished';
+    }).toList();
+
+    result.sort(
+      (a, b) => (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? ''),
+    );
+
+    return result;
+  }
+
   /// Sukuria lobby — iš karto, be draft/approval.
   static Future<Map<String, dynamic>> createLobby({
     required String sport,
@@ -39,6 +93,7 @@ class BlitzService {
     required Duration validFor,
     String? name,
     String? teamSize,
+    String visibility = 'open',
   }) async {
     final hostId = _client.auth.currentUser?.id;
     if (hostId == null) {
@@ -70,6 +125,7 @@ class BlitzService {
       if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
       if (teamSize != null && teamSize.trim().isNotEmpty)
         'team_size': teamSize.trim(),
+      'visibility': visibility,
     };
 
     if (priceEur > 0) {
@@ -82,7 +138,22 @@ class BlitzService {
         .select()
         .single();
 
-    return Map<String, dynamic>.from(result as Map);
+    final lobby = Map<String, dynamic>.from(result as Map);
+
+    final hostProfile = await _client
+        .from('profiles')
+        .select('blitz_points')
+        .eq('id', hostId)
+        .maybeSingle();
+    final bpSnapshot = (hostProfile?['blitz_points'] as num?)?.toInt() ?? 0;
+
+    await _client.from('blitz_participants').insert({
+      'lobby_id': lobby['id'],
+      'user_id': hostId,
+      'bp_snapshot': bpSnapshot,
+    });
+
+    return lobby;
   }
 
   /// Prisijungia prie lobby pagal join kodą.
@@ -150,6 +221,92 @@ class BlitzService {
     });
 
     return lobby;
+  }
+
+  /// Krauti lobby pilną info (dalyviai + matches).
+  static Future<Map<String, dynamic>> loadLobbyDetail(String lobbyId) async {
+    final lobby = await _client
+        .from('blitz_lobbies')
+        .select('*, host:host_id(id, nickname, photo_url, blitz_points)')
+        .eq('id', lobbyId)
+        .maybeSingle();
+
+    if (lobby == null) throw Exception('Lobby nerasta');
+
+    final participants = await _client
+        .from('blitz_participants')
+        .select('*, user:user_id(id, nickname, photo_url, blitz_points)')
+        .eq('lobby_id', lobbyId)
+        .order('created_at');
+
+    final matches = await _client
+        .from('matches')
+        .select(
+          '*, player1:player1_id(nickname, photo_url), '
+          'player2:player2_id(nickname, photo_url)',
+        )
+        .filter('match_details->>lobby_id', 'eq', lobbyId)
+        .order('created_at');
+
+    return {
+      ...Map<String, dynamic>.from(lobby as Map),
+      'participants': (participants as List)
+          .map((row) => Map<String, dynamic>.from(row as Map))
+          .toList(),
+      'matches': (matches as List)
+          .map((row) => Map<String, dynamic>.from(row as Map))
+          .toList(),
+    };
+  }
+
+  /// Pradėti mačą tarp 2 dalyvių.
+  static Future<Map<String, dynamic>> createBlitzMatch({
+    required String lobbyId,
+    required String player1Id,
+    required String player2Id,
+  }) async {
+    final match = await _client
+        .from('matches')
+        .insert({
+          'player1_id': player1Id,
+          'player2_id': player2Id,
+          'status': 'scheduled',
+          'tournament_id': null,
+          'match_date': DateTime.now().toUtc().toIso8601String(),
+          'match_details': {
+            'match_type': 'blitz',
+            'lobby_id': lobbyId,
+          },
+        })
+        .select()
+        .single();
+
+    await _client.from('blitz_lobbies').update({
+      'status': 'in_progress',
+    }).eq('id', lobbyId);
+
+    return Map<String, dynamic>.from(match as Map);
+  }
+
+  /// Įvesti rezultatą ir skirti BP laimėtojui.
+  static Future<void> submitBlitzMatchResult({
+    required String matchId,
+    required String winnerId,
+    required String scoreP1,
+    required String scoreP2,
+  }) async {
+    await _client.from('matches').update({
+      'status': 'completed',
+      'winner_id': winnerId,
+      'score_p1': scoreP1,
+      'score_p2': scoreP2,
+      'completed_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', matchId);
+
+    await _client.rpc('increment_blitz_points', params: {
+      'user_id_arg': winnerId,
+      'amount': 50,
+    });
   }
 
   /// Pažymi lobby apmokėtu (super admin / webhook).
