@@ -13,7 +13,19 @@ class EventOrganizerPolicy {
   static const paymentUnpaid = 'unpaid';
   static const paymentConfirmed = 'confirmed';
 
+  /// QORT platformos sąskaita organizatoriaus 49€ mokesčiui.
+  /// Tikri rekvizitai bus įdėti kai bus užregistruota veikla.
+  static const platformIban = 'BUS NURODYTA';
+  static const platformRecipientName = 'QORT';
+
   static String feeLabel() => '${serviceFeeEur.toStringAsFixed(0)} €';
+
+  static String organizerPaymentPurpose(String eventId) {
+    final short = eventId.replaceAll('-', '').length >= 8
+        ? eventId.replaceAll('-', '').substring(0, 8).toUpperCase()
+        : eventId.toUpperCase();
+    return 'TURNYRAS-$short';
+  }
 
   static const submissionBannerText =
       'Renginys viešai pasirodys tik po QORT administratoriaus / savininko '

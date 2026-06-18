@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,6 +12,7 @@ import '../../core/constants/event_organizer_policy.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/services/event_sponsor_service.dart';
+import '../../core/services/partner_code_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/services/rules_template_service.dart';
 import '../../core/utils/datetime_utils.dart';
@@ -60,6 +62,15 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   final _organizerEmailCtrl = TextEditingController();
   final _organizerPhoneCtrl = TextEditingController();
   final _organizerNoteCtrl = TextEditingController();
+  final _ibanCtrl = TextEditingController();
+  final _recipientNameCtrl = TextEditingController();
+  final _partnerCodeCtrl = TextEditingController();
+  final _paymentModelKey = GlobalKey();
+
+  String _paymentModel = 'paid';
+  String? _partnerCodeError;
+  bool _validatingCode = false;
+  bool _isSuperAdmin = false;
 
   final _minAgeCtrl = TextEditingController(text: "16");
   final _maxAgeCtrl = TextEditingController(text: "99");
@@ -93,9 +104,29 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   void initState() {
     super.initState();
     _loadSportOptions();
+    _checkSuperAdmin();
     if (_isEditMode) {
       _loadEventForEdit();
     }
+  }
+
+  Future<void> _checkSuperAdmin() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) return;
+
+    try {
+      final result = await Supabase.instance.client
+          .from('profiles')
+          .select('is_super_admin')
+          .eq('id', userId)
+          .maybeSingle();
+
+      if (mounted) {
+        setState(() {
+          _isSuperAdmin = result?['is_super_admin'] == true;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadEventForEdit() async {
@@ -123,6 +154,13 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       _organizerEmailCtrl.text = eventMap['organizer_email']?.toString() ?? '';
       _organizerPhoneCtrl.text = eventMap['organizer_phone']?.toString() ?? '';
       _organizerNoteCtrl.text = eventMap['organizer_note']?.toString() ?? '';
+      _ibanCtrl.text = eventMap['iban']?.toString() ?? '';
+      _recipientNameCtrl.text = eventMap['recipient_name']?.toString() ?? '';
+      final usedCode = eventMap['partner_code_used']?.toString();
+      if (usedCode != null && usedCode.isNotEmpty) {
+        _paymentModel = 'partner_code';
+        _partnerCodeCtrl.text = usedCode;
+      }
       _isPrivate = eventMap['is_private'] == true;
       _selectedSport = eventMap['sport']?.toString() ?? _selectedSport;
       _existingCoverUrl = eventMap['image_url']?.toString();
@@ -306,6 +344,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
     _organizerEmailCtrl.dispose();
     _organizerPhoneCtrl.dispose();
     _organizerNoteCtrl.dispose();
+    _ibanCtrl.dispose();
+    _recipientNameCtrl.dispose();
+    _partnerCodeCtrl.dispose();
     _minAgeCtrl.dispose();
     _maxAgeCtrl.dispose();
     _minRpCtrl.dispose();
@@ -474,6 +515,443 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               contentPadding: const EdgeInsets.all(15),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentModelSection() {
+    return Container(
+      key: _paymentModelKey,
+      margin: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAB308).withValues(alpha: 0.08),
+        border: Border.all(
+          color: const Color(0xFFEAB308).withValues(alpha: 0.3),
+        ),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_isSuperAdmin) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEAB308).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFFEAB308).withValues(alpha: 0.4),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(LucideIcons.shield, color: Color(0xFFEAB308), size: 16),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'SUPER ADMIN: Turnyras kuriamas be mokesčio',
+                      style: TextStyle(
+                        color: Color(0xFFEAB308),
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ] else ...[
+            const Text(
+              'MOKĖJIMO MODELIS',
+              style: TextStyle(
+                fontFamily: 'Anton',
+                color: Color(0xFFEAB308),
+                fontSize: 13,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ..._buildPaymentModelRadios(),
+          ],
+          if (!_isSuperAdmin) ...[
+            const SizedBox(height: 16),
+            const Divider(color: Colors.white24),
+            const SizedBox(height: 12),
+          ],
+          ..._buildRecipientDetailsFields(),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildPaymentModelRadios() {
+    final codeLocked = _isEditMode && _partnerCodeCtrl.text.isNotEmpty;
+
+    return [
+          RadioListTile<String>(
+            value: 'paid',
+            groupValue: _paymentModel,
+            onChanged: codeLocked
+                ? null
+                : (v) => setState(() {
+                      _paymentModel = v!;
+                      _partnerCodeError = null;
+                    }),
+            title: Text(
+              'Mokestis: ${EventOrganizerPolicy.feeLabel()}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            subtitle: const Text(
+              'Sumokama prieš publikavimą',
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            activeColor: const Color(0xFFEAB308),
+            contentPadding: EdgeInsets.zero,
+          ),
+          RadioListTile<String>(
+            value: 'partner_code',
+            groupValue: _paymentModel,
+            onChanged: codeLocked
+                ? null
+                : (v) => setState(() {
+                      _paymentModel = v!;
+                      _partnerCodeError = null;
+                    }),
+            title: const Text(
+              'Partnerio kodas',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            subtitle: const Text(
+              'Nemokamai (jei turi galiojantį kodą)',
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            activeColor: const Color(0xFFEAB308),
+            contentPadding: EdgeInsets.zero,
+          ),
+          if (_paymentModel == 'partner_code') ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _partnerCodeCtrl,
+              readOnly: codeLocked,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: 'Partnerio kodas',
+                hintText: 'pvz., PARTNER-2026-XYZ',
+                labelStyle: const TextStyle(color: Color(0xFFEAB308)),
+                errorText: _partnerCodeError,
+                filled: true,
+                fillColor: QortColors.surface,
+                border: const OutlineInputBorder(),
+                suffixIcon: _validatingCode
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    : null,
+              ),
+              style: const TextStyle(color: Colors.white),
+              onChanged: (_) => setState(() => _partnerCodeError = null),
+            ),
+            if (codeLocked)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'Partnerio kodas jau panaudotas šiam renginiui.',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+              ),
+          ],
+    ];
+  }
+
+  List<Widget> _buildRecipientDetailsFields() {
+    final optionalHint = _isSuperAdmin ? ' (neprivaloma)' : '';
+
+    return [
+      const Text(
+        'GAVĖJO REKVIZITAI',
+        style: TextStyle(
+          fontFamily: 'Anton',
+          color: Color(0xFFEAB308),
+          fontSize: 13,
+          letterSpacing: 1.2,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        _isSuperAdmin
+            ? 'Jei turnyras mokamas — nurodyk kur dalyviai mokės$optionalHint'
+            : 'Dalyvių mokesčiai bus pervedami į šią sąskaitą',
+        style: const TextStyle(color: Colors.white70, fontSize: 12),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _ibanCtrl,
+        decoration: InputDecoration(
+          labelText: 'IBAN$optionalHint',
+          hintText: 'LT00 0000 0000 0000 0000',
+          labelStyle: const TextStyle(color: Color(0xFFEAB308)),
+          filled: true,
+          fillColor: QortColors.surface,
+          border: const OutlineInputBorder(),
+        ),
+        style: const TextStyle(color: Colors.white),
+      ),
+      const SizedBox(height: 10),
+      TextField(
+        controller: _recipientNameCtrl,
+        decoration: InputDecoration(
+          labelText: 'Gavėjo vardas/įmonė$optionalHint',
+          labelStyle: const TextStyle(color: Color(0xFFEAB308)),
+          filled: true,
+          fillColor: QortColors.surface,
+          border: const OutlineInputBorder(),
+        ),
+        style: const TextStyle(color: Colors.white),
+      ),
+    ];
+  }
+
+  void _showFormError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red.shade700),
+    );
+  }
+
+  Future<void> _scrollToPaymentSection() async {
+    final ctx = _paymentModelKey.currentContext;
+    if (ctx != null) {
+      await Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    }
+  }
+
+  bool get _hasPaidPricingTiers {
+    for (final tier in _pricingTiers) {
+      final price = double.tryParse(tier.priceCtrl.text) ?? 0;
+      if (price > 0) return true;
+    }
+    return false;
+  }
+
+  Future<bool> _validatePaymentModel() async {
+    final iban = _ibanCtrl.text.trim();
+    final recipient = _recipientNameCtrl.text.trim();
+
+    if (!_isSuperAdmin && (iban.isEmpty || recipient.isEmpty)) {
+      _showFormError('Reikia užpildyti gavėjo rekvizitus (IBAN + Gavėjo vardas)');
+      await _scrollToPaymentSection();
+      return false;
+    }
+
+    if (_isSuperAdmin &&
+        (iban.isEmpty || recipient.isEmpty) &&
+        _hasPaidPricingTiers) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          title: const Text(
+            'Įspėjimas',
+            style: TextStyle(color: Color(0xFFEAB308)),
+          ),
+          content: const Text(
+            'Šis turnyras turi mokestį dalyviams, bet rekvizitų nenurodyta. '
+            'Dalyviai galės mokėti tik grynais. Tęsti?',
+            style: TextStyle(color: Colors.white70, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text(
+                'Atšaukti',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEAB308),
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Tęsti'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true) return false;
+    }
+
+    if (_isSuperAdmin || _isEditMode) return true;
+
+    if (_paymentModel == 'partner_code') {
+      final code = _partnerCodeCtrl.text.trim();
+      if (code.isEmpty) {
+        setState(() => _partnerCodeError = 'Įveskite partnerio kodą');
+        await _scrollToPaymentSection();
+        return false;
+      }
+
+      setState(() => _validatingCode = true);
+      final validated = await PartnerCodeService.validateCode(code);
+      if (!mounted) return false;
+      setState(() => _validatingCode = false);
+
+      if (validated == null) {
+        setState(() => _partnerCodeError = 'Neteisingas arba panaudotas kodas');
+        await _scrollToPaymentSection();
+        return false;
+      }
+
+      final codeSport = validated['sport']?.toString();
+      if (codeSport != null &&
+          codeSport.isNotEmpty &&
+          codeSport != _selectedSport) {
+        setState(
+          () => _partnerCodeError =
+              'Šis kodas galioja tik $codeSport sporto šakai',
+        );
+        await _scrollToPaymentSection();
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  Future<void> _showOrganizerPaymentModal(String eventId) async {
+    final purpose = EventOrganizerPolicy.organizerPaymentPurpose(eventId);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'SUMOKĖKITE UŽ ORGANIZAVIMĄ',
+          style: TextStyle(
+            fontFamily: 'Anton',
+            color: Color(0xFFEAB308),
+            fontSize: 16,
+            letterSpacing: 1,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Sumokėk ${EventOrganizerPolicy.feeLabel()} į QORT sąskaitą:',
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              _paymentInfoRow('Gavėjas', EventOrganizerPolicy.platformRecipientName),
+              _paymentInfoRow('IBAN', EventOrganizerPolicy.platformIban, copyable: true),
+              _paymentInfoRow(
+                'Suma',
+                '${EventOrganizerPolicy.serviceFeeEur.toStringAsFixed(0)} €',
+              ),
+              _paymentInfoRow('Paskirtis', purpose, copyable: true, highlighted: true),
+              const SizedBox(height: 16),
+              const Text(
+                'Po sumokėjimo super admin patvirtins ir turnyras bus publikuotas.',
+                style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Supratau'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showSuccessModal(String title, String message) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: Text(
+          title,
+          style: const TextStyle(color: Colors.greenAccent, fontFamily: 'Anton'),
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Gerai'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentInfoRow(
+    String label,
+    String value, {
+    bool copyable = false,
+    bool highlighted = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: highlighted ? const Color(0xFFEAB308) : Colors.white,
+                fontWeight: highlighted ? FontWeight.bold : FontWeight.normal,
+                fontFamily: highlighted ? 'monospace' : null,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          if (copyable)
+            IconButton(
+              icon: const Icon(LucideIcons.copy, size: 16, color: Colors.white54),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: value));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Nukopijuota'),
+                    duration: Duration(seconds: 1),
+                  ),
+                );
+              },
+            ),
         ],
       ),
     );
@@ -928,6 +1406,24 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       return;
     }
 
+    if (!await _validatePaymentModel()) return;
+
+    String paymentStatus = EventOrganizerPolicy.paymentUnpaid;
+    String approvalStatus = EventOrganizerPolicy.approvalDraft;
+    String? partnerCodeUsed;
+
+    if (!_isEditMode) {
+      if (_isSuperAdmin) {
+        paymentStatus = EventOrganizerPolicy.paymentConfirmed;
+        approvalStatus = EventOrganizerPolicy.approvalApproved;
+        partnerCodeUsed = null;
+      } else if (_paymentModel == 'partner_code') {
+        paymentStatus = EventOrganizerPolicy.paymentConfirmed;
+        approvalStatus = EventOrganizerPolicy.approvalPending;
+        partnerCodeUsed = _partnerCodeCtrl.text.trim().toUpperCase();
+      }
+    }
+
     setState(() => _isLoading = true);
     final userId = Supabase.instance.client.auth.currentUser?.id;
 
@@ -968,6 +1464,10 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
         'organizer_note': _organizerNoteCtrl.text.trim().isEmpty
             ? null
             : _organizerNoteCtrl.text.trim(),
+        'iban': _ibanCtrl.text.trim().isEmpty ? null : _ibanCtrl.text.trim(),
+        'recipient_name': _recipientNameCtrl.text.trim().isEmpty
+            ? null
+            : _recipientNameCtrl.text.trim(),
         if (_registrationDeadline != null)
           'registration_deadline':
               DateTimeUtils.toIsoUtc(_registrationDeadline!),
@@ -999,13 +1499,18 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               ...eventPayload,
               'owner_id': userId,
               'status': 'open',
-              'approval_status': EventOrganizerPolicy.approvalDraft,
-              'payment_status': EventOrganizerPolicy.paymentUnpaid,
+              'approval_status': approvalStatus,
+              'payment_status': paymentStatus,
+              if (partnerCodeUsed != null) 'partner_code_used': partnerCodeUsed,
               'organizer_service_fee': EventOrganizerPolicy.serviceFeeEur,
             })
             .select()
             .single();
         eventId = eventResponse['id'].toString();
+
+        if (partnerCodeUsed != null) {
+          await PartnerCodeService.markUsed(partnerCodeUsed);
+        }
       }
 
       final previewTiers = _pricingTiersForPreview();
@@ -1049,6 +1554,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
 
       // sponsor_image_url legacy no longer used (event_sponsors table)
 
+      final tournamentStatus =
+          !_isEditMode && _isSuperAdmin ? 'open' : 'draft';
+
       List<Map<String, dynamic>> tournamentsToInsert = [];
       for (var div in _divisions) {
         tournamentsToInsert.add({
@@ -1063,7 +1571,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           'prize_pool': _prizeCtrl.text.trim(),
           'start_date': _startDate.toIso8601String(),
           'end_date': _endDate.toIso8601String(),
-          'status': 'draft',
+          'status': tournamentStatus,
           'gender_category': div['gender'], // Išsaugome specifinę lytį
           'team_format': div['format'],
           'format_code': div['format_code']?.toString() ?? '1v1',
@@ -1087,20 +1595,43 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           .insert(tournamentsToInsert);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _isEditMode
-                  ? 'Renginys atnaujintas!'
-                  : 'Renginys sukurtas kaip draft — peržiūrėk ir publikuok.',
-            ),
-            backgroundColor: Colors.green,
-            duration: const Duration(seconds: 4),
-          ),
-        );
         if (_isEditMode) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Renginys atnaujintas!'),
+              backgroundColor: Colors.green,
+            ),
+          );
           Navigator.pop(context, true);
         } else {
+          if (_isSuperAdmin) {
+            await _showSuccessModal(
+              'PUBLIKUOTA',
+              'Turnyras publikuotas ir matomas viešai.',
+            );
+          } else if (_paymentModel == 'partner_code') {
+            await _showSuccessModal(
+              'PATEIKTA PERŽIŪRAI',
+              'Turnyras pateiktas peržiūrai. Super admin patvirtins ir renginys '
+              'bus publikuotas be 49€ mokesčio.',
+            );
+          } else {
+            await _showOrganizerPaymentModal(eventId);
+          }
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _isSuperAdmin
+                    ? 'Turnyras publikuotas.'
+                    : _paymentModel == 'partner_code'
+                        ? 'Renginys pateiktas peržiūrai.'
+                        : 'Renginys sukurtas — sumokėk ir publikuok.',
+              ),
+              backgroundColor: Colors.green,
+              duration: const Duration(seconds: 4),
+            ),
+          );
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
@@ -1199,6 +1730,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               help: QortFormHelpTexts.createDescription,
             ),
             _buildRulesSection(),
+            _buildPaymentModelSection(),
 
             const SizedBox(height: 25),
             _buildSectionTitle("REIKALAVIMAI VISIEMS LYGIAMS"),

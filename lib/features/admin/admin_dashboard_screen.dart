@@ -10,6 +10,7 @@ import '../../core/services/event_lifecycle_service.dart';
 
 // Įsitikinkite, kad šie failai yra tame pačiame aplanke
 import 'create_tournament_screen.dart';
+import 'partner_codes_screen.dart';
 import 'admin_tournament_control_screen.dart';
 import 'tournament_draft_preview_screen.dart';
 import '../design/design_variants_screen.dart';
@@ -429,6 +430,44 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         SnackBar(content: Text('Klaida: $e')),
                       );
                     }
+                  },
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: QortColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: QortColors.border),
+                ),
+                child: ListTile(
+                  leading: const Icon(
+                    LucideIcons.key,
+                    color: Color(0xFFEAB308),
+                  ),
+                  title: const Text(
+                    'Partnerių kodai',
+                    style: TextStyle(
+                      color: QortColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Generuoti kodus organizatoriams',
+                    style: TextStyle(color: QortColors.textSecondary, fontSize: 12),
+                  ),
+                  trailing: const Icon(
+                    LucideIcons.chevronRight,
+                    color: QortColors.textSecondary,
+                    size: 18,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const PartnerCodesScreen(),
+                      ),
+                    );
                   },
                 ),
               ),

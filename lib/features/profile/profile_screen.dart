@@ -25,6 +25,7 @@ import 'insights_screen.dart';
 import '../teams/my_teams_screen.dart';
 import 'my_tournaments_screen.dart';
 import '../admin/admin_dashboard_screen.dart';
+import '../admin/partner_codes_screen.dart';
 import '../leaderboard/leaderboard_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -597,6 +598,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ),
                       const SizedBox(height: 20),
+                      if (_isSuperAdmin) ...[
+                        _buildSuperAdminSection(context),
+                        const SizedBox(height: 20),
+                      ],
                       _buildProfileZoneSection(context),
                       const SizedBox(height: 20),
                       const Divider(color: QortColors.border),
@@ -812,6 +817,95 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     }
     return widgets;
+  }
+
+  Widget _buildSuperAdminSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'SUPER ADMIN',
+          style: QortTheme.sectionTitle(context.qortPalette).copyWith(
+            color: const Color(0xFFEAB308),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: QortColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: QortColors.border),
+          ),
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(
+                  LucideIcons.key,
+                  color: Color(0xFFEAB308),
+                ),
+                title: const Text(
+                  'Partnerių kodai',
+                  style: TextStyle(
+                    color: QortColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Generuoti kodus organizatoriams',
+                  style: TextStyle(
+                    color: QortColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: const Icon(
+                  LucideIcons.chevronRight,
+                  color: QortColors.textSecondary,
+                  size: 18,
+                ),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PartnerCodesScreen(),
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: QortColors.border, indent: 56),
+              ListTile(
+                leading: const Icon(
+                  LucideIcons.shieldAlert,
+                  color: Colors.redAccent,
+                ),
+                title: const Text(
+                  'Admin skydelis',
+                  style: TextStyle(
+                    color: QortColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Paraiškos, turnyrai, statusai',
+                  style: TextStyle(
+                    color: QortColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: const Icon(
+                  LucideIcons.chevronRight,
+                  color: QortColors.textSecondary,
+                  size: 18,
+                ),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AdminDashboardScreen(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   /// Kompaktiškos nuorodos — ne konkuruoja su apatiniu meniu.
