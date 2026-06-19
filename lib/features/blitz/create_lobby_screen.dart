@@ -30,6 +30,7 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
   String? _selectedSport;
   String _selectedFormatCode = '3x3';
   String _visibility = 'open';
+  String _lobbyName = '';
   double _maxParticipants = 4;
 
   @override
@@ -84,8 +85,32 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
     return code;
   }
 
-  double get _price =>
-      BlitzService.calculatePrice(_pricingTiers, _maxParticipants.round());
+  int _teamSizeFromFormatStr(String format) {
+    switch (format.toLowerCase()) {
+      case '1v1':
+        return 1;
+      case '2v2':
+        return 2;
+      case '3v3':
+      case '3x3':
+        return 3;
+      case '5v5':
+        return 5;
+      default:
+        return 1;
+    }
+  }
+
+  int get _teamCount {
+    final teamSize = _teamSizeFromFormatStr(_selectedFormatCode);
+    return (_maxParticipants / teamSize).ceil();
+  }
+
+  double get _price => BlitzService.calculatePrice(
+        _pricingTiers,
+        _maxParticipants.round(),
+        _selectedFormatCode,
+      );
 
   Future<void> _createLobby() async {
     final sport = _selectedSport;
@@ -100,6 +125,7 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
         matchesToWin: 1,
         validFor: const Duration(hours: 24),
         visibility: _visibility,
+        name: _lobbyName.isEmpty ? null : _lobbyName,
       );
 
       if (!mounted) return;
@@ -188,6 +214,10 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                   child: ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
+                      _sectionLabel('PAVADINIMAS'),
+                      const SizedBox(height: 8),
+                      _buildNameField(p),
+                      const SizedBox(height: 24),
                       _sectionLabel('SPORTO ŠAKA'),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -256,21 +286,56 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                             side: BorderSide(
                               color: selected ? _accent : p.border,
                             ),
-                            onSelected: (_) =>
-                                setState(() => _selectedFormatCode = code),
+                            onSelected: (_) => setState(
+                              () => _selectedFormatCode = code,
+                            ),
                           );
                         }).toList(),
                       ),
                       const SizedBox(height: 24),
                       _sectionLabel('MAKS. DALYVIŲ'),
                       const SizedBox(height: 4),
-                      Text(
-                        '${_maxParticipants.round()} žaidėjų',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${_maxParticipants.round()} žaidėjų',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _accent.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${_maxParticipants.round()}',
+                                  style: const TextStyle(
+                                    color: _accent,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  '$_teamCount kmd.',
+                                  style: TextStyle(
+                                    color: _accent.withValues(alpha: 0.7),
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                       Slider(
                         value: _maxParticipants,
@@ -324,6 +389,31 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildNameField(dynamic p) {
+    return TextField(
+      decoration: InputDecoration(
+        hintText: 'pvz., Vakaro Blitz, Krepšinis 3v3, Gatvės turnyras',
+        hintStyle: TextStyle(color: p.textSecondary.withValues(alpha: 0.6)),
+        filled: true,
+        fillColor: p.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _accent),
+        ),
+      ),
+      style: TextStyle(color: p.textPrimary),
+      onChanged: (v) => setState(() => _lobbyName = v.trim()),
     );
   }
 
@@ -419,6 +509,10 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
   Widget _pricingCard(dynamic p) {
     final price = _price;
     final isFree = price <= 0;
+    final maxP = _maxParticipants.round();
+    final teamCount = _teamCount;
+    final teamLabel =
+        teamCount == 1 ? 'komandos' : 'komandų';
 
     return Container(
       width: double.infinity,
@@ -455,8 +549,8 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                 const SizedBox(height: 2),
                 Text(
                   isFree
-                      ? 'Iki 4 dalyvių — nemokamai'
-                      : '€${price.toStringAsFixed(2)} už ${_maxParticipants.round()} dalyvių talpą',
+                      ? 'Iki $teamCount $teamLabel ($maxP dalyviai) — nemokamai'
+                      : '€${price.toStringAsFixed(2)} už $teamCount $teamLabel ($maxP dalyviai)',
                   style: TextStyle(color: p.textSecondary, fontSize: 12),
                 ),
               ],

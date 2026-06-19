@@ -13,9 +13,11 @@ class BlitzHistoryDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     const bgColor = QortColors.background;
 
-    String name = lobby['name'] ?? 'Gatvės Turnyras';
-    String sport = lobby['sport'] ?? 'Sportas';
-    String format = lobby['format'] ?? 'Formatas';
+    final sport = lobby['sport'] ?? 'Sportas';
+    final format = lobby['format'] ?? 'Formatas';
+    final name = lobby['name']?.toString().trim();
+    final displayName =
+        (name != null && name.isNotEmpty) ? name : '$sport · $format';
     String mvpName = lobby['mvp_name'] ?? 'Nenustatyta';
 
     // Ištraukiame išsaugotus rezultatus
@@ -58,7 +60,7 @@ class BlitzHistoryDetailScreen extends StatelessWidget {
               child: Column(
                 children: [
                   Text(
-                    name.toUpperCase(),
+                    displayName.toUpperCase(),
                     textAlign: TextAlign.center,
                     style: GoogleFonts.bebasNeue(
                       color: Colors.white,

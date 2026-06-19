@@ -22,6 +22,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
   RealtimeChannel? _participantsChannel;
   RealtimeChannel? _matchesChannel;
+  RealtimeChannel? _teamsChannel;
 
   @override
   void initState() {
@@ -34,6 +35,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   void dispose() {
     _participantsChannel?.unsubscribe();
     _matchesChannel?.unsubscribe();
+    _teamsChannel?.unsubscribe();
     super.dispose();
   }
 
@@ -50,9 +52,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Klaida: $e')),
-      );
+      _showError('Klaida: $e');
     }
   }
 
@@ -65,6 +65,21 @@ class _LobbyScreenState extends State<LobbyScreen> {
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'blitz_participants',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'lobby_id',
+            value: widget.lobbyId,
+          ),
+          callback: (_) => _loadLobby(),
+        )
+        .subscribe();
+
+    _teamsChannel = client
+        .channel('lobby_teams_${widget.lobbyId}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'blitz_teams',
           filter: PostgresChangeFilter(
             type: PostgresChangeFilterType.eq,
             column: 'lobby_id',
@@ -92,6 +107,18 @@ class _LobbyScreenState extends State<LobbyScreen> {
         .subscribe();
   }
 
+  void _showError(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.red),
+    );
+  }
+
+  List<Map<String, dynamic>> _asMaps(List? raw) {
+    return (raw ?? [])
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading || _lobby == null) {
@@ -102,12 +129,21 @@ class _LobbyScreenState extends State<LobbyScreen> {
     }
 
     final lobby = _lobby!;
-    final participants = (lobby['participants'] as List?) ?? [];
-    final matches = (lobby['matches'] as List?) ?? [];
+    final format = lobby['format']?.toString() ?? '1v1';
+    final isTeamLobby = format != '1v1';
+
+    final participants = _asMaps(lobby['participants'] as List?);
+    final teams = _asMaps(lobby['teams'] as List?);
+    final matches = _asMaps(lobby['matches'] as List?);
     final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
     final status = lobby['status']?.toString() ?? 'open';
+
     final myId = Supabase.instance.client.auth.currentUser?.id;
-    final isHost = lobby['host_id']?.toString() == myId;
+    final isHost = lobby['host_id']?.toString() == myId?.toString();
+
+    final unassignedParticipants = isTeamLobby
+        ? participants.where((p) => _isUnassigned(p, teams)).toList()
+        : <Map<String, dynamic>>[];
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -115,8 +151,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
         backgroundColor: Colors.black,
         iconTheme: const IconThemeData(color: Colors.white),
         title: Text(
-          lobby['name']?.toString() ??
-              '${lobby['sport']} · ${lobby['format']}',
+          lobby['name']?.toString() ?? '${lobby['sport']} · $format',
           style: const TextStyle(fontFamily: 'Anton', letterSpacing: 1.2),
         ),
       ),
@@ -129,38 +164,79 @@ class _LobbyScreenState extends State<LobbyScreen> {
             const SizedBox(height: 16),
             _buildJoinCodeCard(lobby['join_code']?.toString() ?? ''),
             const SizedBox(height: 24),
-            _buildSection('DALYVIAI (${participants.length}/$maxTeams)'),
-            const SizedBox(height: 8),
-            ...participants.map(
-              (p) => _buildParticipantRow(
-                Map<String, dynamic>.from(p as Map),
-                lobby['host_id'],
+            if (isTeamLobby) ...[
+              _buildSectionWithAction(
+                'KOMANDOS (${teams.length})',
+                isHost
+                    ? TextButton.icon(
+                        icon: const Icon(LucideIcons.plus, size: 14, color: _blitz),
+                        label: const Text(
+                          'Pridėti',
+                          style: TextStyle(color: _blitz, fontSize: 12),
+                        ),
+                        onPressed: _showCreateTeamDialog,
+                      )
+                    : null,
               ),
-            ),
-            if (participants.length < maxTeams)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Laukiama ${maxTeams - participants.length} dalyvių...',
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  textAlign: TextAlign.center,
+              const SizedBox(height: 8),
+              if (teams.isEmpty)
+                _buildEmptyTeams(isHost)
+              else
+                ...teams.map(
+                  (t) => _buildTeamCard(t, participants, isHost, myId),
                 ),
+              const SizedBox(height: 16),
+              if (isHost && participants.isNotEmpty)
+                OutlinedButton.icon(
+                  icon: const Icon(LucideIcons.shuffle, color: _blitz),
+                  label: const Text(
+                    'AUTO PASKIRSTYTI',
+                    style: TextStyle(color: _blitz),
+                  ),
+                  onPressed: _autoDistribute,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: _blitz),
+                  ),
+                ),
+              const SizedBox(height: 24),
+              if (unassignedParticipants.isNotEmpty) ...[
+                _buildSection('BE KOMANDOS (${unassignedParticipants.length})'),
+                const SizedBox(height: 8),
+                ...unassignedParticipants.map(
+                  (p) => _buildUnassignedRow(
+                    p,
+                    teams,
+                    isHost,
+                    myId,
+                    lobby['host_id'],
+                  ),
+                ),
+                const SizedBox(height: 24),
+              ],
+            ] else ...[
+              _buildSection('DALYVIAI (${participants.length}/$maxTeams)'),
+              const SizedBox(height: 8),
+              ...participants.map(
+                (p) => _buildParticipantRow(p, lobby['host_id']),
               ),
-            const SizedBox(height: 24),
-            if (isHost &&
-                (status == 'open' || status == 'in_progress') &&
-                participants.length >= 2)
-              _buildStartMatchesButton(participants),
+              if (participants.length < maxTeams)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Laukiama ${maxTeams - participants.length} dalyvių...',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              const SizedBox(height: 24),
+            ],
+            if (isHost && status == 'open')
+              _buildGenerateMatchesButton(isTeamLobby, teams, participants),
             const SizedBox(height: 24),
             if (matches.isNotEmpty) ...[
-              _buildSection('MAČAI'),
+              _buildSection('MAČAI (${matches.length})'),
               const SizedBox(height: 8),
-              ...matches.map(
-                (m) => _buildMatchCard(
-                  Map<String, dynamic>.from(m as Map),
-                  myId,
-                ),
-              ),
+              ...matches.map((m) => _buildMatchCard(m, myId)),
             ],
           ],
         ),
@@ -308,6 +384,15 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
+  Widget _buildSectionWithAction(String title, Widget? action) {
+    return Row(
+      children: [
+        Expanded(child: _buildSection(title)),
+        if (action != null) action,
+      ],
+    );
+  }
+
   Widget _buildParticipantRow(Map<String, dynamic> p, dynamic hostId) {
     final user = (p['user'] as Map?) ?? {};
     final isHost = p['user_id']?.toString() == hostId?.toString();
@@ -370,124 +455,401 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
-  Widget _buildStartMatchesButton(List participants) {
-    return ElevatedButton.icon(
-      style: ElevatedButton.styleFrom(
-        backgroundColor: _blitz,
-        foregroundColor: Colors.black,
-        padding: const EdgeInsets.symmetric(vertical: 14),
+  Widget _buildTeamCard(
+    Map<String, dynamic> team,
+    List<Map<String, dynamic>> participants,
+    bool isHost,
+    String? myId,
+  ) {
+    final teamId = team['id']?.toString();
+    final teamPlayers = participants
+        .where((p) => p['team_id']?.toString() == teamId)
+        .toList();
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _blitz.withValues(alpha: 0.4)),
       ),
-      icon: const Icon(LucideIcons.play),
-      label: const Text(
-        'PRADĖTI MAČUS',
-        style: TextStyle(fontFamily: 'Anton', letterSpacing: 1.5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _blitz.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '#${team['team_number']}',
+                  style: const TextStyle(
+                    color: _blitz,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  team['name']?.toString() ?? '',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              Text(
+                '${teamPlayers.length}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              if (isHost)
+                PopupMenuButton<String>(
+                  icon: const Icon(
+                    LucideIcons.moreVertical,
+                    color: Colors.white54,
+                    size: 16,
+                  ),
+                  color: const Color(0xFF1A1A1A),
+                  onSelected: (value) async {
+                    if (value == 'rename') {
+                      await _showRenameTeamDialog(team);
+                    } else if (value == 'delete') {
+                      await _confirmDeleteTeam(team);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'rename',
+                      child: Text(
+                        'Pervadinti',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text(
+                        'Pašalinti',
+                        style: TextStyle(color: Colors.red),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (teamPlayers.isEmpty)
+            const Text(
+              '— tuščia —',
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            )
+          else
+            ...teamPlayers.map((p) {
+              final user = (p['user'] as Map?) ?? {};
+              final canRemove =
+                  isHost || p['user_id']?.toString() == myId?.toString();
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundImage: user['photo_url'] != null
+                          ? NetworkImage(user['photo_url'].toString())
+                          : null,
+                      backgroundColor: _blitz.withValues(alpha: 0.3),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        user['nickname']?.toString() ?? 'Anonimas',
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                    ),
+                    Text(
+                      '${user['blitz_points'] ?? 0} BP',
+                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                    ),
+                    if (canRemove)
+                      IconButton(
+                        icon: const Icon(
+                          LucideIcons.x,
+                          color: Colors.white38,
+                          size: 14,
+                        ),
+                        onPressed: () => _removeFromTeam(p['id'].toString()),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 24,
+                          minHeight: 24,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }),
+        ],
       ),
-      onPressed: () => _showMatchPicker(participants),
     );
   }
 
-  Future<void> _showMatchPicker(List participants) async {
-    String? p1Id;
-    String? p2Id;
+  bool _isUnassigned(
+    Map<String, dynamic> p,
+    List<Map<String, dynamic>> teams,
+  ) {
+    final teamId = p['team_id'];
+    if (teamId == null || teamId.toString().isEmpty) return true;
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSt) => AlertDialog(
-          backgroundColor: const Color(0xFF1A1A1A),
-          title: const Text(
-            'NAUJAS MAČAS',
-            style: TextStyle(color: Colors.white),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButton<String>(
-                value: p1Id,
-                isExpanded: true,
-                hint: const Text(
-                  'Žaidėjas 1',
-                  style: TextStyle(color: Colors.white54),
-                ),
-                dropdownColor: const Color(0xFF1A1A1A),
-                items: participants.map<DropdownMenuItem<String>>((p) {
-                  final row = Map<String, dynamic>.from(p as Map);
-                  final user = (row['user'] as Map?) ?? {};
-                  return DropdownMenuItem(
-                    value: row['user_id']?.toString(),
-                    child: Text(
-                      user['nickname']?.toString() ?? '—',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  );
-                }).toList(),
-                onChanged: (v) => setSt(() => p1Id = v),
-              ),
-              const SizedBox(height: 12),
-              DropdownButton<String>(
-                value: p2Id,
-                isExpanded: true,
-                hint: const Text(
-                  'Žaidėjas 2',
-                  style: TextStyle(color: Colors.white54),
-                ),
-                dropdownColor: const Color(0xFF1A1A1A),
-                items: participants.map<DropdownMenuItem<String>>((p) {
-                  final row = Map<String, dynamic>.from(p as Map);
-                  final user = (row['user'] as Map?) ?? {};
-                  return DropdownMenuItem(
-                    value: row['user_id']?.toString(),
-                    child: Text(
-                      user['nickname']?.toString() ?? '—',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  );
-                }).toList(),
-                onChanged: (v) => setSt(() => p2Id = v),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(
-                'Atšaukti',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: p1Id != null && p2Id != null && p1Id != p2Id
-                  ? () async {
-                      Navigator.pop(ctx);
-                      await BlitzService.createBlitzMatch(
-                        lobbyId: widget.lobbyId,
-                        player1Id: p1Id!,
-                        player2Id: p2Id!,
-                      );
-                      await _loadLobby();
-                    }
-                  : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _blitz,
-                foregroundColor: Colors.black,
-              ),
-              child: const Text('Pradėti'),
-            ),
-          ],
-        ),
+    // team_id nurodo į neegzistuojančią komandą — laikom be komandos
+    final hasTeam = teams.any(
+      (t) => t['id']?.toString() == teamId.toString(),
+    );
+    return !hasTeam;
+  }
+
+  Widget _buildUnassignedRow(
+    Map<String, dynamic> participant,
+    List<Map<String, dynamic>> teams,
+    bool isHost,
+    String? myId,
+    dynamic lobbyHostId,
+  ) {
+    final user = (participant['user'] as Map?) ?? {};
+    final participantUserId = participant['user_id']?.toString();
+    final isSelf = participantUserId == myId?.toString();
+    final isLobbyHost = participantUserId == lobbyHostId?.toString();
+    final canAssign = teams.isNotEmpty && (isHost || isSelf);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
       ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundImage: user['photo_url'] != null
+                ? NetworkImage(user['photo_url'].toString())
+                : null,
+            backgroundColor: _blitz.withValues(alpha: 0.3),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    user['nickname']?.toString() ?? 'Anonimas',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                if (isLobbyHost)
+                  Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _blitz.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'HOST',
+                      style: TextStyle(
+                        color: _blitz,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (canAssign)
+            PopupMenuButton<String>(
+              icon: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _blitz.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'Priskirti ▼',
+                  style: TextStyle(
+                    color: _blitz,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              color: const Color(0xFF1A1A1A),
+              onSelected: (teamId) =>
+                  _assignToTeam(participant['id'].toString(), teamId),
+              itemBuilder: (_) => teams
+                  .map(
+                    (t) => PopupMenuItem<String>(
+                      value: t['id'].toString(),
+                      child: Text(
+                        t['name']?.toString() ?? '',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyTeams(bool isHost) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        children: [
+          const Icon(LucideIcons.users, color: Colors.white24, size: 32),
+          const SizedBox(height: 8),
+          const Text(
+            'NĖRA KOMANDŲ',
+            style: TextStyle(
+              color: Colors.white54,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          if (isHost)
+            const Text(
+              'Pridėk komandas ranka arba spauk "AUTO PASKIRSTYTI"',
+              style: TextStyle(color: Colors.white38, fontSize: 11),
+              textAlign: TextAlign.center,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGenerateMatchesButton(
+    bool isTeamLobby,
+    List<Map<String, dynamic>> teams,
+    List<Map<String, dynamic>> participants,
+  ) {
+    bool canGenerate;
+    String? reason;
+
+    if (isTeamLobby) {
+      final teamsWithPlayers = teams.where((t) {
+        final count = participants
+            .where(
+              (p) =>
+                  p['team_id']?.toString() == t['id']?.toString() &&
+                  !_isUnassigned(p, teams),
+            )
+            .length;
+        return count > 0;
+      }).length;
+
+      canGenerate = teamsWithPlayers >= 2;
+      if (!canGenerate) reason = 'Reikia bent 2 komandų su dalyviais';
+    } else {
+      canGenerate = participants.length >= 2;
+      if (!canGenerate) reason = 'Reikia bent 2 dalyvių';
+    }
+
+    return Column(
+      children: [
+        ElevatedButton.icon(
+          icon: const Icon(LucideIcons.play),
+          label: const Text(
+            'GENERUOTI MAČUS',
+            style: TextStyle(fontFamily: 'Anton', letterSpacing: 1.5),
+          ),
+          onPressed: canGenerate ? _generateMatches : null,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: _blitz,
+            foregroundColor: Colors.black,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            minimumSize: const Size(double.infinity, 0),
+          ),
+        ),
+        if (!canGenerate && reason != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              reason,
+              style: const TextStyle(color: Colors.orange, fontSize: 11),
+            ),
+          ),
+      ],
     );
   }
 
   Widget _buildMatchCard(Map<String, dynamic> match, String? myId) {
-    final p1 = (match['player1'] as Map?) ?? {};
-    final p2 = (match['player2'] as Map?) ?? {};
+    final details = (match['match_details'] as Map?) ?? {};
+    final isTeamMatch = details['team1_id'] != null;
+
+    String p1Name;
+    String p2Name;
+    if (isTeamMatch) {
+      p1Name = details['team1_name']?.toString() ?? 'Komanda 1';
+      p2Name = details['team2_name']?.toString() ?? 'Komanda 2';
+    } else {
+      p1Name =
+          (match['player1'] as Map?)?['nickname']?.toString() ?? '—';
+      p2Name =
+          (match['player2'] as Map?)?['nickname']?.toString() ?? '—';
+    }
+
     final status = match['status']?.toString() ?? 'scheduled';
     final winnerId = match['winner_id']?.toString();
     final score1 = match['score_p1']?.toString();
     final score2 = match['score_p2']?.toString();
     final player1Id = match['player1_id']?.toString();
     final player2Id = match['player2_id']?.toString();
+
+    final team1Players = (details['team1_players'] as List?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        [];
+    final team2Players = (details['team2_players'] as List?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        [];
+
+    final p1Won = isTeamMatch
+        ? winnerId != null && team1Players.contains(winnerId)
+        : winnerId == player1Id;
+    final p2Won = isTeamMatch
+        ? winnerId != null && team2Players.contains(winnerId)
+        : winnerId == player2Id;
+
+    final canEnterResult = status != 'completed' &&
+        myId != null &&
+        (player1Id == myId ||
+            player2Id == myId ||
+            team1Players.contains(myId) ||
+            team2Players.contains(myId));
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -506,12 +868,10 @@ class _LobbyScreenState extends State<LobbyScreen> {
             children: [
               Expanded(
                 child: Text(
-                  p1['nickname']?.toString() ?? '—',
+                  p1Name,
                   style: TextStyle(
-                    color: winnerId == player1Id ? Colors.green : Colors.white,
-                    fontWeight: winnerId == player1Id
-                        ? FontWeight.bold
-                        : FontWeight.normal,
+                    color: p1Won ? Colors.green : Colors.white,
+                    fontWeight: p1Won ? FontWeight.bold : FontWeight.normal,
                   ),
                 ),
               ),
@@ -526,21 +886,17 @@ class _LobbyScreenState extends State<LobbyScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  p2['nickname']?.toString() ?? '—',
+                  p2Name,
                   style: TextStyle(
-                    color: winnerId == player2Id ? Colors.green : Colors.white,
-                    fontWeight: winnerId == player2Id
-                        ? FontWeight.bold
-                        : FontWeight.normal,
+                    color: p2Won ? Colors.green : Colors.white,
+                    fontWeight: p2Won ? FontWeight.bold : FontWeight.normal,
                   ),
                   textAlign: TextAlign.right,
                 ),
               ),
             ],
           ),
-          if (status != 'completed' &&
-              myId != null &&
-              (player1Id == myId || player2Id == myId))
+          if (canEnterResult)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: TextButton.icon(
@@ -549,7 +905,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   'Įvesti rezultatą',
                   style: TextStyle(color: _blitz, fontSize: 12),
                 ),
-                onPressed: () => _showResultDialog(match),
+                onPressed: () => _showResultDialog(match, p1Name, p2Name),
               ),
             ),
         ],
@@ -557,11 +913,202 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
-  Future<void> _showResultDialog(Map<String, dynamic> match) async {
+  Future<void> _showCreateTeamDialog() async {
+    final ctrl = TextEditingController();
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text('NAUJA KOMANDA', style: TextStyle(color: _blitz)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'pvz., Žaibai',
+            hintStyle: TextStyle(color: Colors.white38),
+          ),
+          style: const TextStyle(color: Colors.white),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _blitz,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Sukurti'),
+          ),
+        ],
+      ),
+    );
+
+    if (name != null && name.isNotEmpty) {
+      try {
+        await BlitzService.createTeam(lobbyId: widget.lobbyId, name: name);
+        await _loadLobby();
+      } catch (e) {
+        _showError('Klaida kuriant komandą: $e');
+      }
+    }
+  }
+
+  Future<void> _showRenameTeamDialog(Map<String, dynamic> team) async {
+    final ctrl = TextEditingController(text: team['name']?.toString() ?? '');
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text('PERVADINTI', style: TextStyle(color: _blitz)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _blitz,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Išsaugoti'),
+          ),
+        ],
+      ),
+    );
+
+    if (name != null && name.isNotEmpty) {
+      await BlitzService.renameTeam(
+        teamId: team['id'].toString(),
+        newName: name,
+      );
+      await _loadLobby();
+    }
+  }
+
+  Future<void> _confirmDeleteTeam(Map<String, dynamic> team) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'PAŠALINTI KOMANDĄ?',
+          style: TextStyle(color: Colors.red),
+        ),
+        content: const Text(
+          'Dalyviai liks lobby be komandos.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Pašalinti', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      await BlitzService.deleteTeam(team['id'].toString());
+      await _loadLobby();
+    }
+  }
+
+  Future<void> _autoDistribute() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text('AUTO PASKIRSTYTI?', style: TextStyle(color: _blitz)),
+        content: const Text(
+          'Esamos komandos bus ištrintos ir sukurtos naujos pagal BP balansą.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _blitz,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Paskirstyti'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      try {
+        await BlitzService.autoDistributeTeams(widget.lobbyId);
+        await _loadLobby();
+      } catch (e) {
+        _showError('Klaida: $e');
+      }
+    }
+  }
+
+  Future<void> _assignToTeam(String participantId, String teamId) async {
+    await BlitzService.assignParticipantToTeam(
+      participantId: participantId,
+      teamId: teamId,
+    );
+    await _loadLobby();
+  }
+
+  Future<void> _removeFromTeam(String participantId) async {
+    await BlitzService.assignParticipantToTeam(
+      participantId: participantId,
+      teamId: null,
+    );
+    await _loadLobby();
+  }
+
+  Future<void> _generateMatches() async {
+    try {
+      await BlitzService.generateMatches(widget.lobbyId);
+      await _loadLobby();
+    } catch (e) {
+      _showError('Klaida generuojant mačus: $e');
+    }
+  }
+
+  Future<void> _showResultDialog(
+    Map<String, dynamic> match,
+    String p1Name,
+    String p2Name,
+  ) async {
     final p1Score = TextEditingController();
     final p2Score = TextEditingController();
-    final p1 = (match['player1'] as Map?) ?? {};
-    final p2 = (match['player2'] as Map?) ?? {};
 
     await showDialog<void>(
       context: context,
@@ -575,7 +1122,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    p1['nickname']?.toString() ?? '—',
+                    p1Name,
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
@@ -597,7 +1144,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    p2['nickname']?.toString() ?? '—',
+                    p2Name,
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
@@ -648,9 +1195,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 await _loadLobby();
               } catch (e) {
                 if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Klaida: $e')),
-                );
+                _showError('Klaida: $e');
               }
             },
             style: ElevatedButton.styleFrom(
