@@ -21,6 +21,7 @@ import '../../core/constants/query_limits.dart';
 import '../../core/constants/match_constants.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/tournament_registration_service.dart';
+import '../../core/services/points_award_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/widgets/pricing_tier_display.dart';
 import '../../core/services/sports_catalog_service.dart';
@@ -771,12 +772,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         setState(() => _isLoading = false);
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Komanda „${team.name}“ užregistruota!"),
-          backgroundColor: Colors.green,
-        ),
+      await PointsAwardService.awardXpAction(
+        context: context,
+        actionCode: 'tournament_registered',
+        customMessage: 'Turnyre užsiregistravai',
       );
+      if (!mounted) return;
       await _loadAllData();
     } catch (e) {
       _showError("Nepavyko užsiregistruoti: $e");
@@ -820,12 +821,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Sėkmingai užsiregistravote!"),
-          backgroundColor: Colors.green,
-        ),
+      await PointsAwardService.awardXpAction(
+        context: context,
+        actionCode: 'tournament_registered',
+        customMessage: 'Turnyre užsiregistravai',
       );
+      if (!mounted) return;
       await _loadAllData();
     } catch (e) {
       _showError("Nepavyko užsiregistruoti: $e");

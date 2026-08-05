@@ -193,7 +193,10 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
     try {
       await Supabase.instance.client.from('open_matches').insert(noticeData);
 
-      await UserSportsService.addXp(widget.user.id, 25);
+      await UserSportsService.awardXpByAction(
+        widget.user.id,
+        'open_match_created',
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -244,8 +247,14 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
             'scheduled', // ARBA 'active' priklausomai nuo jūsų loginės struktūros
       });
 
-      await UserSportsService.addXp(notice['creator_id'] as String, 15);
-      await UserSportsService.addXp(widget.user.id, 15);
+      await UserSportsService.awardXpByAction(
+        notice['creator_id'] as String,
+        'open_match_joined',
+      );
+      await UserSportsService.awardXpByAction(
+        widget.user.id,
+        'open_match_joined',
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

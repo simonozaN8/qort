@@ -34,7 +34,7 @@ class SportDetails {
           : int.tryParse(json['level'].toString()) ?? 1,
       description: json['description'] ?? '',
       sportBio: json['sport_bio'] ?? '',
-      rp: json['official_rp'] ?? 1000,
+      rp: json['official_rp'] ?? 0,
       matchesPlayed: json['matches_played'] ?? 0,
       tournamentsWon: json['tournaments_won'] ?? 0,
       winRate: (json['win_rate'] ?? 0.0).toDouble(),

@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/blitz_service.dart';
+import '../../core/services/points_award_service.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_mode_colors.dart';
@@ -30,8 +31,13 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
   String? _selectedSport;
   String _selectedFormatCode = '3x3';
   String _visibility = 'open';
+  String _matchFormat = 'round_robin';
   String _lobbyName = '';
+  String _city = '';
+  String _venue = '';
+  String _locationNotes = '';
   double _maxParticipants = 4;
+  int _durationDays = 1; // default: 1 diena
 
   @override
   void initState() {
@@ -118,14 +124,64 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
 
     setState(() => _creating = true);
     try {
+      // 1. Dienos limito patikra
+      final limitCheck = await BlitzService.checkDailyLimit();
+
+      if (limitCheck['can_create'] != true) {
+        if (!mounted) return;
+
+        if (limitCheck['requires_payment'] == true) {
+          setState(() => _creating = false);
+          final amount =
+              (limitCheck['payment_amount_eur'] as num?)?.toDouble() ?? 10;
+          final paid = await _showPremiumPaymentDialog(amount: amount);
+          if (!paid || !mounted) return;
+          setState(() => _creating = true);
+        } else if (limitCheck['reason'] == 'max_reached') {
+          final maxPremium =
+              (limitCheck['max_premium'] as num?)?.toInt() ?? 5;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Šiandien pasiektas $maxPremium lobby limitas. Bandyk rytoj.',
+              ),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Negalima kurti: ${limitCheck['reason'] ?? 'limitas'}',
+              ),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+      }
+
+      // 2. Kurti lobby
       final lobby = await BlitzService.createLobby(
         sport: sport,
         format: _selectedFormatCode,
         maxParticipants: _maxParticipants.round(),
         matchesToWin: 1,
-        validFor: const Duration(hours: 24),
+        validFor: Duration(days: _durationDays),
         visibility: _visibility,
+        matchFormat: _matchFormat,
         name: _lobbyName.isEmpty ? null : _lobbyName,
+        city: _city.isEmpty ? null : _city,
+        venue: _venue.isEmpty ? null : _venue,
+        locationNotes: _locationNotes.isEmpty ? null : _locationNotes,
+      );
+
+      if (!mounted) return;
+
+      await PointsAwardService.awardXpAction(
+        context: context,
+        actionCode: 'blitz_lobby_created',
       );
 
       if (!mounted) return;
@@ -180,6 +236,82 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
     }
   }
 
+  Future<bool> _showPremiumPaymentDialog({required double amount}) async {
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: Text(
+          'DIENOS LIMITAS PASIEKTAS',
+          style: GoogleFonts.bebasNeue(fontSize: 22, color: _accent),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Šiandien jau sukūrei 1 nemokamą lobby.',
+              style: TextStyle(color: Colors.white),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _accent.withValues(alpha: 0.4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Sumokėk ${amount.toStringAsFixed(0)} €',
+                    style: const TextStyle(
+                      color: _accent,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Text(
+                    'ir gauk iki 5 lobby šiandien',
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Mokėjimas per QORT IBAN. Patvirtinimas kol kas simuliacinis.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await BlitzService.markDailyPremium(amount: amount);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _accent,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Sumokėti'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.qortPalette;
@@ -214,6 +346,10 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                   child: ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
+                      _sectionLabel('VIETA'),
+                      const SizedBox(height: 8),
+                      _buildLocationSection(p),
+                      const SizedBox(height: 24),
                       _sectionLabel('PAVADINIMAS'),
                       const SizedBox(height: 8),
                       _buildNameField(p),
@@ -292,6 +428,14 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                           );
                         }).toList(),
                       ),
+                      const SizedBox(height: 24),
+                      _sectionLabel('MAČŲ FORMATAS'),
+                      const SizedBox(height: 10),
+                      _buildMatchFormatSelector(p),
+                      const SizedBox(height: 24),
+                      _sectionLabel('TRUKMĖ'),
+                      const SizedBox(height: 10),
+                      _buildDurationSelector(p),
                       const SizedBox(height: 24),
                       _sectionLabel('MAKS. DALYVIŲ'),
                       const SizedBox(height: 4),
@@ -392,6 +536,96 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
     );
   }
 
+  Widget _buildDurationSelector(dynamic p) {
+    return Wrap(
+      spacing: 8,
+      children: [1, 2, 3].map((d) {
+        final selected = _durationDays == d;
+        return ChoiceChip(
+          label: Text('$d ${d == 1 ? "diena" : "dienos"}'),
+          selected: selected,
+          onSelected: (_) => setState(() => _durationDays = d),
+          selectedColor: _accent.withValues(alpha: 0.25),
+          backgroundColor: p.surface,
+          labelStyle: TextStyle(
+            color: selected ? _accent : p.textPrimary,
+            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+          ),
+          side: BorderSide(
+            color: selected ? _accent : p.border,
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildLocationSection(dynamic p) {
+    InputDecoration deco({
+      required String label,
+      required String hint,
+      IconData? icon,
+    }) {
+      return InputDecoration(
+        labelText: label,
+        hintText: hint,
+        labelStyle: const TextStyle(color: _accent),
+        hintStyle: TextStyle(color: p.textSecondary.withValues(alpha: 0.6)),
+        filled: true,
+        fillColor: p.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _accent),
+        ),
+        prefixIcon: icon != null
+            ? Icon(icon, color: p.textSecondary, size: 18)
+            : null,
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          decoration: deco(
+            label: 'Miestas',
+            hint: 'pvz., Vilnius',
+            icon: LucideIcons.mapPin,
+          ),
+          style: TextStyle(color: p.textPrimary),
+          onChanged: (v) => setState(() => _city = v.trim()),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          decoration: deco(
+            label: 'Aikštelė / Kortas / Salė',
+            hint: 'pvz., Vingio parko krepšinio aikštelė',
+            icon: LucideIcons.landmark,
+          ),
+          style: TextStyle(color: p.textPrimary),
+          onChanged: (v) => setState(() => _venue = v.trim()),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          maxLines: 2,
+          decoration: deco(
+            label: 'Pastabos (nebūtina)',
+            hint: 'pvz., 2 aikštelės iš eilės, atsinešti savo kamuolį',
+          ),
+          style: TextStyle(color: p.textPrimary),
+          onChanged: (v) => setState(() => _locationNotes = v.trim()),
+        ),
+      ],
+    );
+  }
+
   Widget _buildNameField(dynamic p) {
     return TextField(
       decoration: InputDecoration(
@@ -414,6 +648,87 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
       ),
       style: TextStyle(color: p.textPrimary),
       onChanged: (v) => setState(() => _lobbyName = v.trim()),
+    );
+  }
+
+  Widget _buildMatchFormatSelector(dynamic p) {
+    return Column(
+      children: [
+        _matchFormatOption(
+          p,
+          value: 'round_robin',
+          title: 'ROUND-ROBIN',
+          subtitle: 'Visi su visais (balansuota)',
+          icon: LucideIcons.rotateCcw,
+        ),
+        const SizedBox(height: 8),
+        _matchFormatOption(
+          p,
+          value: 'single_elimination',
+          title: 'SINGLE ELIMINATION',
+          subtitle: 'Bracket - pralaimėjęs iškrenta',
+          icon: LucideIcons.trophy,
+        ),
+      ],
+    );
+  }
+
+  Widget _matchFormatOption(
+    dynamic p, {
+    required String value,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final selected = _matchFormat == value;
+    return InkWell(
+      onTap: () => setState(() => _matchFormat = value),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected
+              ? _accent.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? _accent : p.border,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: selected ? _accent : p.textSecondary,
+              size: 22,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: selected ? _accent : p.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

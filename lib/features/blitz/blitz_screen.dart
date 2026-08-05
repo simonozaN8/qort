@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/blitz_service.dart';
 import '../../core/services/demo_flow_service.dart';
+import '../../core/services/points_award_service.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/widgets/qort_live_scaffold.dart';
@@ -235,14 +236,25 @@ class _BlitzScreenState extends State<BlitzScreen> {
       final lobby = await BlitzService.joinLobby(code);
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Prisijungta prie: ${lobby['name'] ?? lobby['sport']}',
+
+      if (lobby['newly_joined'] == true) {
+        await PointsAwardService.awardXpAction(
+          context: context,
+          actionCode: 'blitz_lobby_joined',
+          customMessage:
+              'Prisijungei prie ${lobby['name'] ?? lobby['sport']}',
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Jau esi: ${lobby['name'] ?? lobby['sport']}',
+            ),
+            backgroundColor: Colors.green,
           ),
-          backgroundColor: Colors.green,
-        ),
-      );
+        );
+      }
+
       await _loadLobbies();
       await _loadMyLobbies();
       if (!mounted) return;
@@ -316,7 +328,52 @@ class _BlitzScreenState extends State<BlitzScreen> {
     );
 
     if (confirm == true) {
-      await _joinLobbyByCode(lobby['join_code']?.toString() ?? '');
+      try {
+        final joined = await BlitzService.joinOpenLobby(
+          lobby['id'].toString(),
+        );
+
+        if (!mounted) return;
+
+        if (joined['newly_joined'] == true) {
+          await PointsAwardService.awardXpAction(
+            context: context,
+            actionCode: 'blitz_lobby_joined',
+            customMessage:
+                'Prisijungei prie ${joined['name'] ?? joined['sport']}',
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Jau esi: ${joined['name'] ?? joined['sport']}',
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+
+        await _loadLobbies();
+        await _loadMyLobbies();
+        if (!mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                LobbyScreen(lobbyId: joined['id'].toString()),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Klaida: ${e.toString().replaceAll('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
@@ -629,7 +686,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
                     ),
                   ),
                   Text(
-                    '$hostName · $sport',
+                    '$hostName · $sport${lobby['city'] != null && lobby['city'].toString().isNotEmpty ? ' · ${lobby['city']}' : ''}',
                     style: TextStyle(color: p.textSecondary, fontSize: 12),
                   ),
                   Text(

@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/sports_catalog_service.dart';
+import '../../core/services/points_award_service.dart';
 import '../../core/utils/sport_icons.dart';
 import '../../main_wrapper.dart';
 
@@ -134,8 +135,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           'level': level,
           'rating_category': 'open',
           'description': description,
-          'official_rp': 1200,
-          'global_score': 1200,
+          'official_rp': 0,
+          'global_score': 0,
           'matches_won': 0,
           'matches_lost': 0,
           'rp_history': [],
@@ -146,6 +147,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('onboarding_complete', true);
       await prefs.setString('user_nickname', _nickname.trim());
+
+      if (!mounted) return;
+
+      // Welcome XP jau suteiktas DB trigger (handle_new_user) — tik overlay
+      await PointsAwardService.notifyXpFeedback(
+        context: context,
+        actionCode: 'welcome_bonus',
+        showOverlay: true,
+      );
 
       if (!mounted) return;
 

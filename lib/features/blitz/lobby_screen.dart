@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/services/blitz_service.dart';
+import '../../core/services/points_award_service.dart';
 
 class LobbyScreen extends StatefulWidget {
   final String lobbyId;
@@ -19,6 +20,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
   Map<String, dynamic>? _lobby;
   bool _loading = true;
+  bool _isSuperAdmin = false;
+  bool _generatingMatches = false;
 
   RealtimeChannel? _participantsChannel;
   RealtimeChannel? _matchesChannel;
@@ -27,6 +30,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   @override
   void initState() {
     super.initState();
+    _checkSuperAdmin();
     _loadLobby();
     _subscribeToChanges();
   }
@@ -39,15 +43,64 @@ class _LobbyScreenState extends State<LobbyScreen> {
     super.dispose();
   }
 
+  Future<void> _checkSuperAdmin() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) {
+      debugPrint('checkSuperAdmin: nėra auth user');
+      return;
+    }
+
+    try {
+      final result = await Supabase.instance.client
+          .from('profiles')
+          .select('is_super_admin')
+          .eq('id', userId)
+          .maybeSingle();
+
+      final isSuperAdmin = result?['is_super_admin'] == true;
+      debugPrint(
+        'checkSuperAdmin: user=$userId raw=${result?['is_super_admin']} → $isSuperAdmin',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _isSuperAdmin = isSuperAdmin;
+      });
+    } catch (e) {
+      debugPrint('checkSuperAdmin failed: $e');
+    }
+  }
+
   Future<void> _loadLobby() async {
     if (!mounted) return;
     setState(() => _loading = true);
     try {
       final data = await BlitzService.loadLobbyDetail(widget.lobbyId);
+
+      // Super admin flag – tame pačiame render'yje kaip lobby
+      bool? adminFlag;
+      final userId = Supabase.instance.client.auth.currentUser?.id;
+      if (userId != null) {
+        try {
+          final profile = await Supabase.instance.client
+              .from('profiles')
+              .select('is_super_admin')
+              .eq('id', userId)
+              .maybeSingle();
+          adminFlag = profile?['is_super_admin'] == true;
+          debugPrint(
+            'loadLobby admin: raw=${profile?['is_super_admin']} → $adminFlag',
+          );
+        } catch (e) {
+          debugPrint('loadLobby admin check failed: $e');
+        }
+      }
+
       if (!mounted) return;
       setState(() {
         _lobby = data;
         _loading = false;
+        if (adminFlag != null) _isSuperAdmin = adminFlag;
       });
     } catch (e) {
       if (!mounted) return;
@@ -130,7 +183,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
     final lobby = _lobby!;
     final format = lobby['format']?.toString() ?? '1v1';
-    final isTeamLobby = format != '1v1';
+    final isTeamLobby = !_isSinglesFormat(format);
 
     final participants = _asMaps(lobby['participants'] as List?);
     final teams = _asMaps(lobby['teams'] as List?);
@@ -139,7 +192,13 @@ class _LobbyScreenState extends State<LobbyScreen> {
     final status = lobby['status']?.toString() ?? 'open';
 
     final myId = Supabase.instance.client.auth.currentUser?.id;
-    final isHost = lobby['host_id']?.toString() == myId?.toString();
+    final hostId = lobby['host_id']?.toString() ??
+        (lobby['host'] as Map?)?['id']?.toString();
+    final isHost = myId != null && hostId != null && hostId == myId;
+
+    // Host mato "PRADĖTI MAČUS" TIK kol mačų dar nėra
+    final canShowGenerate =
+        isHost && matches.isEmpty && !_generatingMatches;
 
     final unassignedParticipants = isTeamLobby
         ? participants.where((p) => _isUnassigned(p, teams)).toList()
@@ -155,15 +214,38 @@ class _LobbyScreenState extends State<LobbyScreen> {
           style: const TextStyle(fontFamily: 'Anton', letterSpacing: 1.2),
         ),
       ),
+      bottomNavigationBar: canShowGenerate
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: _buildGenerateMatchesButton(
+                  isTeamLobby,
+                  teams,
+                  participants,
+                ),
+              ),
+            )
+          : null,
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeaderCard(lobby, status),
+            if (_hasLocation(lobby)) ...[
+              const SizedBox(height: 12),
+              _buildLocationCard(lobby),
+            ],
             const SizedBox(height: 16),
-            _buildJoinCodeCard(lobby['join_code']?.toString() ?? ''),
-            const SizedBox(height: 24),
+            if (lobby['visibility'] == 'closed' &&
+                lobby['join_code'] != null) ...[
+              _buildJoinCodeCard(lobby['join_code']?.toString() ?? ''),
+              const SizedBox(height: 24),
+            ],
+            if (_isSuperAdmin) ...[
+              _buildTestModeCard(),
+              const SizedBox(height: 20),
+            ],
             if (isTeamLobby) ...[
               _buildSectionWithAction(
                 'KOMANDOS (${teams.length})',
@@ -230,16 +312,79 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 ),
               const SizedBox(height: 24),
             ],
-            if (isHost && status == 'open')
-              _buildGenerateMatchesButton(isTeamLobby, teams, participants),
-            const SizedBox(height: 24),
             if (matches.isNotEmpty) ...[
               _buildSection('MAČAI (${matches.length})'),
-              const SizedBox(height: 8),
-              ...matches.map((m) => _buildMatchCard(m, myId)),
+              const SizedBox(height: 12),
+              ..._buildGroupedMatches(matches, myId, isHost),
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  bool _isSinglesFormat(String format) {
+    final f = format.toLowerCase().trim();
+    return f == '1v1' || f == '1x1' || f == 'singles';
+  }
+
+  bool _hasLocation(Map<String, dynamic> lobby) {
+    final city = lobby['city']?.toString();
+    final venue = lobby['venue']?.toString();
+    return (city != null && city.isNotEmpty) ||
+        (venue != null && venue.isNotEmpty);
+  }
+
+  Widget _buildLocationCard(Map<String, dynamic> lobby) {
+    final city = lobby['city']?.toString();
+    final venue = lobby['venue']?.toString();
+    final notes = lobby['location_notes']?.toString();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(LucideIcons.mapPin, color: _blitz, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (city != null && city.isNotEmpty)
+                  Text(
+                    city,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                if (venue != null && venue.isNotEmpty)
+                  Text(
+                    venue,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                if (notes != null && notes.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    notes,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 11,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -274,6 +419,26 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   status.toUpperCase(),
                   style: TextStyle(
                     color: statusColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _blitz.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  (lobby['match_format'] ?? 'round_robin')
+                      .toString()
+                      .toUpperCase()
+                      .replaceAll('_', ' '),
+                  style: const TextStyle(
+                    color: _blitz,
                     fontWeight: FontWeight.bold,
                     fontSize: 10,
                   ),
@@ -322,6 +487,269 @@ class _LobbyScreenState extends State<LobbyScreen> {
             style: const TextStyle(color: Colors.white, fontSize: 14),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTestModeCard() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.testTube, color: Colors.orange, size: 18),
+              SizedBox(width: 8),
+              Text(
+                'TEST MODE (Super Admin)',
+                style: TextStyle(
+                  color: Colors.orange,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  letterSpacing: 1.1,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(
+                    LucideIcons.bot,
+                    color: Colors.orange,
+                    size: 14,
+                  ),
+                  label: const Text(
+                    '+ Botus',
+                    style: TextStyle(color: Colors.orange, fontSize: 11),
+                  ),
+                  onPressed: _showAddBotsDialog,
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: Colors.orange.withValues(alpha: 0.5),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(
+                    LucideIcons.play,
+                    color: Colors.orange,
+                    size: 14,
+                  ),
+                  label: const Text(
+                    'Auto žaisti',
+                    style: TextStyle(color: Colors.orange, fontSize: 11),
+                  ),
+                  onPressed: _autoPlayMatches,
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: Colors.orange.withValues(alpha: 0.5),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(
+                    LucideIcons.trash2,
+                    color: Colors.red,
+                    size: 14,
+                  ),
+                  label: const Text(
+                    'Valyti',
+                    style: TextStyle(color: Colors.red, fontSize: 11),
+                  ),
+                  onPressed: _cleanupBots,
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: Colors.red.withValues(alpha: 0.5),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddBotsDialog() async {
+    final ctrl = TextEditingController(text: '4');
+
+    final count = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'PRIDĖTI BOTUS',
+          style: TextStyle(color: Colors.orange),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: Colors.white, fontSize: 24),
+          textAlign: TextAlign.center,
+          decoration: const InputDecoration(
+            labelText: 'Kiek botų?',
+            labelStyle: TextStyle(color: Colors.orange),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.pop(ctx, int.tryParse(ctrl.text) ?? 4),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Pridėti'),
+          ),
+        ],
+      ),
+    );
+
+    if (count != null && count > 0 && count <= 32) {
+      try {
+        final bots = await BlitzService.addTestBotsToLobby(
+          lobbyId: widget.lobbyId,
+          count: count,
+        );
+
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${bots.length} botų pridėta'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        await _loadLobby();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Klaida: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _autoPlayMatches() async {
+    try {
+      final completed = await BlitzService.autoPlayMatches(widget.lobbyId);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$completed mačų automatiškai baigta'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      await _loadLobby();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Klaida: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _cleanupBots() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'IŠVALYTI VISUS BOTUS?',
+          style: TextStyle(color: Colors.red),
+        ),
+        content: const Text(
+          'Ištrins VISUS test botus iš DB (per profile is_test_bot=true).',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Išvalyti',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      try {
+        final count = await BlitzService.cleanupTestBots();
+
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$count botų ištrinta'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        await _loadLobby();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Klaida: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _botBadge() {
+    return Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: const Text(
+        'BOT',
+        style: TextStyle(
+          color: Colors.orange,
+          fontSize: 9,
+          fontWeight: FontWeight.bold,
+        ),
       ),
     );
   }
@@ -396,6 +824,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   Widget _buildParticipantRow(Map<String, dynamic> p, dynamic hostId) {
     final user = (p['user'] as Map?) ?? {};
     final isHost = p['user_id']?.toString() == hostId?.toString();
+    final isBot = user['is_test_bot'] == true;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -412,7 +841,11 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 : null,
             backgroundColor: _blitz.withValues(alpha: 0.3),
             child: user['photo_url'] == null
-                ? const Icon(LucideIcons.user, color: _blitz, size: 16)
+                ? Icon(
+                    isBot ? LucideIcons.bot : LucideIcons.user,
+                    color: isBot ? Colors.orange : _blitz,
+                    size: 16,
+                  )
                 : null,
           ),
           const SizedBox(width: 10),
@@ -420,12 +853,19 @@ class _LobbyScreenState extends State<LobbyScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  user['nickname']?.toString() ?? 'Anonimas',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        user['nickname']?.toString() ?? 'Anonimas',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (isBot) _botBadge(),
+                  ],
                 ),
                 Text(
                   'BP: ${user['blitz_points'] ?? 0}',
@@ -553,6 +993,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
           else
             ...teamPlayers.map((p) {
               final user = (p['user'] as Map?) ?? {};
+              final isBot = user['is_test_bot'] == true;
               final canRemove =
                   isHost || p['user_id']?.toString() == myId?.toString();
               return Padding(
@@ -565,12 +1006,29 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           ? NetworkImage(user['photo_url'].toString())
                           : null,
                       backgroundColor: _blitz.withValues(alpha: 0.3),
+                      child: user['photo_url'] == null
+                          ? Icon(
+                              isBot ? LucideIcons.bot : LucideIcons.user,
+                              color: isBot ? Colors.orange : _blitz,
+                              size: 12,
+                            )
+                          : null,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        user['nickname']?.toString() ?? 'Anonimas',
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              user['nickname']?.toString() ?? 'Anonimas',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          if (isBot) _botBadge(),
+                        ],
                       ),
                     ),
                     Text(
@@ -625,6 +1083,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
     final participantUserId = participant['user_id']?.toString();
     final isSelf = participantUserId == myId?.toString();
     final isLobbyHost = participantUserId == lobbyHostId?.toString();
+    final isBot = user['is_test_bot'] == true;
     final canAssign = teams.isNotEmpty && (isHost || isSelf);
 
     return Container(
@@ -643,6 +1102,13 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 ? NetworkImage(user['photo_url'].toString())
                 : null,
             backgroundColor: _blitz.withValues(alpha: 0.3),
+            child: user['photo_url'] == null
+                ? Icon(
+                    isBot ? LucideIcons.bot : LucideIcons.user,
+                    color: isBot ? Colors.orange : _blitz,
+                    size: 14,
+                  )
+                : null,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -657,6 +1123,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     ),
                   ),
                 ),
+                if (isBot) _botBadge(),
                 if (isLobbyHost)
                   Container(
                     margin: const EdgeInsets.only(left: 6),
@@ -778,17 +1245,20 @@ class _LobbyScreenState extends State<LobbyScreen> {
     }
 
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         ElevatedButton.icon(
           icon: const Icon(LucideIcons.play),
-          label: const Text(
-            'GENERUOTI MAČUS',
-            style: TextStyle(fontFamily: 'Anton', letterSpacing: 1.5),
+          label: Text(
+            isTeamLobby ? 'GENERUOTI MAČUS' : 'PRADĖTI MAČUS',
+            style: const TextStyle(fontFamily: 'Anton', letterSpacing: 1.5),
           ),
           onPressed: canGenerate ? _generateMatches : null,
           style: ElevatedButton.styleFrom(
             backgroundColor: _blitz,
             foregroundColor: Colors.black,
+            disabledBackgroundColor: _blitz.withValues(alpha: 0.3),
+            disabledForegroundColor: Colors.black54,
             padding: const EdgeInsets.symmetric(vertical: 14),
             minimumSize: const Size(double.infinity, 0),
           ),
@@ -799,14 +1269,177 @@ class _LobbyScreenState extends State<LobbyScreen> {
             child: Text(
               reason,
               style: const TextStyle(color: Colors.orange, fontSize: 11),
+              textAlign: TextAlign.center,
             ),
           ),
       ],
     );
   }
 
-  Widget _buildMatchCard(Map<String, dynamic> match, String? myId) {
+  List<Widget> _buildGroupedMatches(
+    List<Map<String, dynamic>> matches,
+    String? myId,
+    bool isHost,
+  ) {
+    final rounds = <int, List<Map<String, dynamic>>>{};
+    final unrounded = <Map<String, dynamic>>[];
+
+    for (final m in matches) {
+      final r = (m['round'] as num?)?.toInt();
+      if (r == null) {
+        unrounded.add(m);
+      } else {
+        rounds.putIfAbsent(r, () => []).add(m);
+      }
+    }
+
+    final widgets = <Widget>[];
+
+    // Round-robin / be rundos
+    if (unrounded.isNotEmpty) {
+      widgets.addAll(
+        unrounded.map((m) => _buildMatchCard(m, myId, isHost)),
+      );
+    }
+
+    final sortedRounds = rounds.keys.toList()..sort();
+    final maxRound = sortedRounds.isEmpty ? 0 : sortedRounds.last;
+
+    for (final round in sortedRounds) {
+      final roundMatches = List<Map<String, dynamic>>.from(rounds[round]!)
+        ..sort((a, b) {
+          final an = (a['match_num'] as num?)?.toInt() ?? 0;
+          final bn = (b['match_num'] as num?)?.toInt() ?? 0;
+          return an.compareTo(bn);
+        });
+
+      widgets.add(
+        _buildRoundLabel(round, maxRound, roundMatches.length),
+      );
+      widgets.add(const SizedBox(height: 6));
+
+      for (final m in roundMatches) {
+        widgets.add(_buildMatchCard(m, myId, isHost));
+      }
+
+      widgets.add(const SizedBox(height: 12));
+    }
+
+    return widgets;
+  }
+
+  Widget _buildRoundLabel(int round, int maxRound, int matchCount) {
+    final String label;
+    if (round == maxRound) {
+      label = 'FINALAS';
+    } else if (round == maxRound - 1) {
+      label = 'PUSFINALIS';
+    } else if (round == maxRound - 2) {
+      label = 'KETVIRTFINALIS';
+    } else if (round == 1) {
+      label = 'PIRMOJI RUNDA';
+    } else {
+      label = 'RUNDA $round';
+    }
+
+    final countLabel =
+        matchCount == 1 ? '($matchCount mačas)' : '($matchCount mačai)';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: _blitz.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _blitz.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            round == maxRound ? LucideIcons.trophy : LucideIcons.swords,
+            color: _blitz,
+            size: 14,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: const TextStyle(
+              color: _blitz,
+              fontFamily: 'Anton',
+              fontSize: 12,
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            countLabel,
+            style: TextStyle(
+              color: _blitz.withValues(alpha: 0.6),
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMatchCard(
+    Map<String, dynamic> match,
+    String? myId,
+    bool isHost,
+  ) {
     final details = (match['match_details'] as Map?) ?? {};
+    final isBye = details['is_bye'] == true;
+
+    if (isBye) {
+      final byePlayer = (match['player1'] as Map?) ?? {};
+      final byeName = byePlayer['nickname']?.toString() ?? '—';
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.grey.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              LucideIcons.arrowRightCircle,
+              color: Colors.grey,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                byeName,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.grey.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'BYE',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 11,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final isTeamMatch = details['team1_id'] != null;
 
     String p1Name;
@@ -823,8 +1456,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
     final status = match['status']?.toString() ?? 'scheduled';
     final winnerId = match['winner_id']?.toString();
-    final score1 = match['score_p1']?.toString();
-    final score2 = match['score_p2']?.toString();
+    final winnerTeamId = details['winner_team_id']?.toString();
     final player1Id = match['player1_id']?.toString();
     final player2Id = match['player2_id']?.toString();
 
@@ -838,18 +1470,25 @@ class _LobbyScreenState extends State<LobbyScreen> {
         [];
 
     final p1Won = isTeamMatch
-        ? winnerId != null && team1Players.contains(winnerId)
+        ? winnerTeamId != null &&
+            winnerTeamId == details['team1_id']?.toString()
         : winnerId == player1Id;
     final p2Won = isTeamMatch
-        ? winnerId != null && team2Players.contains(winnerId)
+        ? winnerTeamId != null &&
+            winnerTeamId == details['team2_id']?.toString()
         : winnerId == player2Id;
 
-    final canEnterResult = status != 'completed' &&
-        myId != null &&
-        (player1Id == myId ||
-            player2Id == myId ||
-            team1Players.contains(myId) ||
-            team2Players.contains(myId));
+    var canEnterResult = false;
+    if (status != 'completed' && myId != null) {
+      if (isHost) {
+        canEnterResult = true;
+      } else if (isTeamMatch) {
+        canEnterResult =
+            team1Players.contains(myId) || team2Players.contains(myId);
+      } else {
+        canEnterResult = player1Id == myId || player2Id == myId;
+      }
+    }
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -876,13 +1515,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 ),
               ),
               if (status == 'completed')
-                Text(
-                  '$score1 - $score2',
-                  style: const TextStyle(
-                    color: _blitz,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                _buildMatchScoreDisplay(match),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1094,12 +1727,72 @@ class _LobbyScreenState extends State<LobbyScreen> {
   }
 
   Future<void> _generateMatches() async {
+    if (_generatingMatches) return;
+    setState(() => _generatingMatches = true);
     try {
-      await BlitzService.generateMatches(widget.lobbyId);
+      final matches = await BlitzService.generateMatches(widget.lobbyId);
       await _loadLobby();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            matches.length == 1
+                ? '1 mačas sugeneruotas'
+                : '${matches.length} mačų sugeneruota',
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
+      if (!mounted) return;
       _showError('Klaida generuojant mačus: $e');
+    } finally {
+      if (mounted) setState(() => _generatingMatches = false);
     }
+  }
+
+  Widget _buildMatchScoreDisplay(Map<String, dynamic> match) {
+    final details = (match['match_details'] as Map?) ?? {};
+    final scoreStr = details['score_str']?.toString();
+
+    if (scoreStr != null && scoreStr.contains(',')) {
+      final parts = scoreStr.split(',').map((s) => s.trim()).toList();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: parts
+            .map(
+              (part) => Text(
+                part.replaceAll('-', ':'),
+                style: const TextStyle(
+                  color: _blitz,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            )
+            .toList(),
+      );
+    }
+
+    if (scoreStr != null && scoreStr.isNotEmpty) {
+      return Text(
+        scoreStr.replaceAll('-', ':'),
+        style: const TextStyle(
+          color: _blitz,
+          fontWeight: FontWeight.bold,
+        ),
+      );
+    }
+
+    final score1 = match['score_p1']?.toString() ?? '—';
+    final score2 = match['score_p2']?.toString() ?? '—';
+    return Text(
+      '$score1 - $score2',
+      style: const TextStyle(
+        color: _blitz,
+        fontWeight: FontWeight.bold,
+      ),
+    );
   }
 
   Future<void> _showResultDialog(
@@ -1107,105 +1800,471 @@ class _LobbyScreenState extends State<LobbyScreen> {
     String p1Name,
     String p2Name,
   ) async {
-    final p1Score = TextEditingController();
-    final p2Score = TextEditingController();
-
+    final sport = _lobby?['sport']?.toString() ?? '';
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text('REZULTATAS', style: TextStyle(color: Colors.white)),
-        content: Column(
+      builder: (ctx) => _BlitzResultDialog(
+        match: match,
+        p1Name: p1Name,
+        p2Name: p2Name,
+        sport: sport,
+        onSubmitted: (winnerId) async {
+          if (mounted) {
+            await _notifyMatchPoints(match: match, winnerId: winnerId);
+          }
+          await _loadLobby();
+        },
+        onError: (e) {
+          if (mounted) _showError('Klaida: $e');
+        },
+      ),
+    );
+  }
+
+  /// XP/BP jau padalinta submitBlitzMatchResult — čia tik UI feedback.
+  Future<void> _notifyMatchPoints({
+    required Map<String, dynamic> match,
+    required String winnerId,
+  }) async {
+    final myId = Supabase.instance.client.auth.currentUser?.id;
+    if (myId == null || !mounted) return;
+
+    final details = Map<String, dynamic>.from(
+      (match['match_details'] as Map?) ?? const {},
+    );
+    final isTeamMatch = details['team1_id'] != null;
+
+    final bool iAmWinner;
+    final bool iAmParticipant;
+    if (isTeamMatch) {
+      final team1Id = details['team1_id']?.toString();
+      final team1Players = (details['team1_players'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [];
+      final team2Players = (details['team2_players'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [];
+      final winnerPlayers =
+          winnerId == team1Id ? team1Players : team2Players;
+      final loserPlayers =
+          winnerId == team1Id ? team2Players : team1Players;
+      iAmWinner = winnerPlayers.contains(myId);
+      iAmParticipant =
+          winnerPlayers.contains(myId) || loserPlayers.contains(myId);
+    } else {
+      final p1 = match['player1_id']?.toString();
+      final p2 = match['player2_id']?.toString();
+      iAmWinner = winnerId == myId;
+      iAmParticipant = myId == p1 || myId == p2;
+    }
+
+    if (!iAmParticipant) return;
+
+    if (iAmWinner) {
+      await PointsAwardService.notifyXpFeedback(
+        context: context,
+        actionCode: 'blitz_match_won',
+      );
+      if (!mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (!mounted) return;
+      await PointsAwardService.notifyBpFeedback(
+        context: context,
+        bpAmount: 50,
+        customMessage: 'Blitz laimėjimas',
+      );
+    } else {
+      await PointsAwardService.notifyXpFeedback(
+        context: context,
+        actionCode: 'blitz_match_lost',
+      );
+      if (!mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (!mounted) return;
+      await PointsAwardService.notifyBpFeedback(
+        context: context,
+        bpAmount: 10,
+        customMessage: 'Blitz sužaidimas',
+      );
+    }
+  }
+}
+
+/// Multi-set Blitz result dialog (kaip turnyrų home score UI).
+class _BlitzResultDialog extends StatefulWidget {
+  final Map<String, dynamic> match;
+  final String p1Name;
+  final String p2Name;
+  final String sport;
+  final Future<void> Function(String winnerId) onSubmitted;
+  final void Function(Object error) onError;
+
+  const _BlitzResultDialog({
+    required this.match,
+    required this.p1Name,
+    required this.p2Name,
+    required this.sport,
+    required this.onSubmitted,
+    required this.onError,
+  });
+
+  @override
+  State<_BlitzResultDialog> createState() => _BlitzResultDialogState();
+}
+
+class _BlitzResultDialogState extends State<_BlitzResultDialog> {
+  static const _blitz = Color(0xFFD946EF);
+
+  final List<TextEditingController> _p1Controllers = [
+    TextEditingController(),
+  ];
+  final List<TextEditingController> _p2Controllers = [
+    TextEditingController(),
+  ];
+  final List<TextEditingController> _tbControllers = [
+    TextEditingController(),
+  ];
+  bool _submitting = false;
+
+  String get _unitLabel {
+    final s = widget.sport.toLowerCase();
+    if (s.contains('tenis') ||
+        s.contains('badminton') ||
+        s.contains('tinklin')) {
+      return 'Setas';
+    }
+    if (s.contains('krepšin') ||
+        s.contains('futbol') ||
+        s.contains('rankin')) {
+      return 'Rungtynės';
+    }
+    if (s.contains('stalo')) {
+      return 'Žaidimas';
+    }
+    return 'Rezultatas';
+  }
+
+  @override
+  void dispose() {
+    for (final c in _p1Controllers) {
+      c.dispose();
+    }
+    for (final c in _p2Controllers) {
+      c.dispose();
+    }
+    for (final c in _tbControllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _addSet() {
+    setState(() {
+      _p1Controllers.add(TextEditingController());
+      _p2Controllers.add(TextEditingController());
+      _tbControllers.add(TextEditingController());
+    });
+  }
+
+  void _removeSet(int index) {
+    if (_p1Controllers.length <= 1) return;
+    setState(() {
+      _p1Controllers[index].dispose();
+      _p2Controllers[index].dispose();
+      _tbControllers[index].dispose();
+      _p1Controllers.removeAt(index);
+      _p2Controllers.removeAt(index);
+      _tbControllers.removeAt(index);
+    });
+  }
+
+  Future<void> _submitResult() async {
+    if (_submitting) return;
+
+    var p1SetsWon = 0;
+    var p2SetsWon = 0;
+    final scoreParts = <String>[];
+    final sets = <Map<String, int>>[];
+    final label = _unitLabel;
+
+    for (var i = 0; i < _p1Controllers.length; i++) {
+      final raw1 = _p1Controllers[i].text.trim();
+      final raw2 = _p2Controllers[i].text.trim();
+      if (raw1.isEmpty && raw2.isEmpty) continue;
+
+      final s1 = int.tryParse(raw1);
+      final s2 = int.tryParse(raw2);
+      if (s1 == null || s2 == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$label ${i + 1}: įvesk abu skaičius')),
+        );
+        return;
+      }
+
+      final tb = _tbControllers[i].text.trim();
+      final tbSuffix = tb.isNotEmpty ? ' ($tb)' : '';
+
+      if (s1 == s2) {
+        // Lygus rezultatas — reikia TB / papildomo (kaip turnyruose)
+        if (tb.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '$label ${i + 1}: lygiosios — įvesk TB / papildomą',
+              ),
+            ),
+          );
+          return;
+        }
+        // TB formatas "7-5" arba vienas skaičius — laimėtojas pagal pirmos pusės
+        final tbParts = tb.split(RegExp(r'[-:]'));
+        if (tbParts.length == 2) {
+          final t1 = int.tryParse(tbParts[0].trim()) ?? 0;
+          final t2 = int.tryParse(tbParts[1].trim()) ?? 0;
+          if (t1 == t2) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('$label ${i + 1}: TB negali būti lygus')),
+            );
+            return;
+          }
+          if (t1 > t2) {
+            p1SetsWon++;
+          } else {
+            p2SetsWon++;
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$label ${i + 1}: TB formatas pvz. 7-5'),
+            ),
+          );
+          return;
+        }
+      } else if (s1 > s2) {
+        p1SetsWon++;
+      } else {
+        p2SetsWon++;
+      }
+
+      scoreParts.add('$s1-$s2$tbSuffix');
+      sets.add({'p1': s1, 'p2': s2});
+    }
+
+    if (scoreParts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Įvesk bent vieną ${label.toLowerCase()}')),
+      );
+      return;
+    }
+
+    if (p1SetsWon == p2SetsWon) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Negali būti lygiosios — įvesk daugiau ${label.toLowerCase()}',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final details = (widget.match['match_details'] as Map?) ?? {};
+    final isTeam = details['team1_id'] != null;
+    final isP1Winner = p1SetsWon > p2SetsWon;
+    final winnerId = isTeam
+        ? (isP1Winner
+            ? details['team1_id'].toString()
+            : details['team2_id'].toString())
+        : (isP1Winner
+            ? widget.match['player1_id'].toString()
+            : widget.match['player2_id'].toString());
+
+    setState(() => _submitting = true);
+    try {
+      await BlitzService.submitBlitzMatchResult(
+        matchId: widget.match['id'].toString(),
+        winnerId: winnerId,
+        scoreP1: p1SetsWon.toString(),
+        scoreP2: p2SetsWon.toString(),
+        scoreStr: scoreParts.join(', '),
+        sets: sets,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      await widget.onSubmitted(winnerId);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      widget.onError(e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _unitLabel;
+    return AlertDialog(
+      backgroundColor: const Color(0xFF1A1A1A),
+      title: const Text('REZULTATAS', style: TextStyle(color: Colors.white)),
+      content: SingleChildScrollView(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    p1Name,
-                    style: const TextStyle(color: Colors.white),
+                    widget.p1Name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
-                SizedBox(
-                  width: 60,
-                  child: TextField(
-                    controller: p1Score,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(color: Colors.white, fontSize: 20),
+                const SizedBox(width: 30),
+                Expanded(
+                  child: Text(
+                    widget.p2Name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
                     textAlign: TextAlign.center,
-                    decoration:
-                        const InputDecoration(border: OutlineInputBorder()),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    p2Name,
-                    style: const TextStyle(color: Colors.white),
-                  ),
+            ...List.generate(_p1Controllers.length, (index) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _p1Controllers[index],
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                        ),
+                        textAlign: TextAlign.center,
+                        decoration: InputDecoration(
+                          labelText: '$label ${index + 1}',
+                          labelStyle: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
+                          border: const OutlineInputBorder(),
+                          enabledBorder: const OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: const OutlineInputBorder(
+                            borderSide: BorderSide(color: _blitz),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text('—', style: TextStyle(color: Colors.white54)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _p2Controllers[index],
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                        ),
+                        textAlign: TextAlign.center,
+                        decoration: const InputDecoration(
+                          border: OutlineInputBorder(),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: _blitz),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _tbControllers[index],
+                        keyboardType: TextInputType.text,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                        ),
+                        textAlign: TextAlign.center,
+                        decoration: const InputDecoration(
+                          hintText: 'TB',
+                          hintStyle: TextStyle(
+                            color: Colors.white30,
+                            fontSize: 10,
+                          ),
+                          border: OutlineInputBorder(),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: _blitz),
+                          ),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    if (_p1Controllers.length > 1)
+                      IconButton(
+                        icon: const Icon(
+                          LucideIcons.x,
+                          color: Colors.red,
+                          size: 16,
+                        ),
+                        onPressed: () => _removeSet(index),
+                      ),
+                  ],
                 ),
-                SizedBox(
-                  width: 60,
-                  child: TextField(
-                    controller: p2Score,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(color: Colors.white, fontSize: 20),
-                    textAlign: TextAlign.center,
-                    decoration:
-                        const InputDecoration(border: OutlineInputBorder()),
-                  ),
-                ),
-              ],
+              );
+            }),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              icon: const Icon(LucideIcons.plus, size: 14, color: _blitz),
+              label: Text(
+                'Pridėti ${label.toLowerCase()}',
+                style: const TextStyle(color: _blitz, fontSize: 12),
+              ),
+              onPressed: _addSet,
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'Atšaukti',
-              style: TextStyle(color: Colors.white70),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final s1 = int.tryParse(p1Score.text) ?? 0;
-              final s2 = int.tryParse(p2Score.text) ?? 0;
-              if (s1 == s2) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('Negali būti lygiosios')),
-                );
-                return;
-              }
-              final winnerId =
-                  s1 > s2 ? match['player1_id'] : match['player2_id'];
-              Navigator.pop(ctx);
-
-              try {
-                await BlitzService.submitBlitzMatchResult(
-                  matchId: match['id'].toString(),
-                  winnerId: winnerId.toString(),
-                  scoreP1: s1.toString(),
-                  scoreP2: s2.toString(),
-                );
-                await _loadLobby();
-              } catch (e) {
-                if (!mounted) return;
-                _showError('Klaida: $e');
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _blitz,
-              foregroundColor: Colors.black,
-            ),
-            child: const Text('Patvirtinti'),
-          ),
-        ],
       ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.pop(context),
+          child: const Text('Atšaukti', style: TextStyle(color: Colors.white70)),
+        ),
+        ElevatedButton(
+          onPressed: _submitting ? null : _submitResult,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: _blitz,
+            foregroundColor: Colors.black,
+          ),
+          child: _submitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Patvirtinti'),
+        ),
+      ],
     );
   }
 }

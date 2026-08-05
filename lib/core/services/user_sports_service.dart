@@ -18,6 +18,20 @@ class UserSportsService {
     }
   }
 
+  /// XP pagal `xp_rules.action_code` (centralizuota).
+  static Future<int> awardXpByAction(String userId, String actionCode) async {
+    try {
+      final result = await _client.rpc('award_xp_by_action', params: {
+        'p_user_id': userId,
+        'p_action_code': actionCode,
+      });
+      return (result as num?)?.toInt() ?? 0;
+    } catch (e) {
+      debugPrint('RPC award_xp_by_action nepavyko: $e');
+      return 0;
+    }
+  }
+
   static Future<void> _addXpFallback(String userId, int xpToAdd) async {
     try {
       final prof = await _client
@@ -76,7 +90,7 @@ class UserSportsService {
       final now = DateTime.now().toIso8601String();
 
       if (existing != null) {
-        final currentRp = (existing['official_rp'] as num?)?.toInt() ?? 1000;
+        final currentRp = (existing['official_rp'] as num?)?.toInt() ?? 0;
         final newRp = currentRp + earnedRp;
         final history = existing['rp_history'] is List
             ? List<Map<String, dynamic>>.from(
@@ -93,7 +107,7 @@ class UserSportsService {
           'rp_history': history,
         }).eq('id', existing['id']);
       } else {
-        final newRp = 1000 + earnedRp;
+        final newRp = earnedRp;
         await _client.from('user_sports').insert({
           'user_id': userId,
           'sport': sportName,

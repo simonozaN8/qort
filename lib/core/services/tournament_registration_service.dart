@@ -140,6 +140,7 @@ class TournamentRegistrationService {
       'division': division,
       'status': 'active',
     });
+    // XP skiria UI per PointsAwardService
     return null;
   }
 
@@ -167,6 +168,7 @@ class TournamentRegistrationService {
       'division': division,
       'status': 'active',
     });
+    // XP skiria UI per PointsAwardService
     return null;
   }
 }
