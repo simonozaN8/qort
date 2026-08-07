@@ -41,7 +41,7 @@ DECLARE
   v_today date := CURRENT_DATE;
   v_row blitz_daily_limits%ROWTYPE;
   v_max_free integer := 1;
-  v_max_premium integer := 5;
+  v_max_premium integer := 8;
   v_is_super_admin boolean;
 BEGIN
   SELECT is_super_admin INTO v_is_super_admin

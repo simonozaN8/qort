@@ -27,6 +27,22 @@ class _LobbyScreenState extends State<LobbyScreen> {
   RealtimeChannel? _matchesChannel;
   RealtimeChannel? _teamsChannel;
 
+  bool get _isBeforeStart {
+    final startStr = _lobby?['start_date']?.toString();
+    if (startStr == null || startStr.isEmpty) return false;
+    final start = DateTime.parse(startStr).toLocal();
+    return DateTime.now().isBefore(start);
+  }
+
+  Duration? get _timeUntilStart {
+    final startStr = _lobby?['start_date']?.toString();
+    if (startStr == null || startStr.isEmpty) return null;
+    final start = DateTime.parse(startStr).toLocal();
+    final now = DateTime.now();
+    if (!now.isBefore(start)) return null;
+    return start.difference(now);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -196,9 +212,17 @@ class _LobbyScreenState extends State<LobbyScreen> {
         (lobby['host'] as Map?)?['id']?.toString();
     final isHost = myId != null && hostId != null && hostId == myId;
 
-    // Host mato "PRADĖTI MAČUS" TIK kol mačų dar nėra
-    final canShowGenerate =
-        isHost && matches.isEmpty && !_generatingMatches;
+    // Host mato "PRADĖTI MAČUS" TIK kol mačų dar nėra ir po start_date
+    final canShowGenerate = isHost &&
+        matches.isEmpty &&
+        !_generatingMatches &&
+        !_isBeforeStart;
+    // Super admin — gali generuoti prieš start_date (TEST MODE)
+    final canShowEarlyTest = isHost &&
+        matches.isEmpty &&
+        !_generatingMatches &&
+        _isBeforeStart &&
+        _isSuperAdmin;
 
     final unassignedParticipants = isTeamLobby
         ? participants.where((p) => _isUnassigned(p, teams)).toList()
@@ -225,7 +249,18 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 ),
               ),
             )
-          : null,
+          : canShowEarlyTest
+              ? SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: _buildEarlyStartTestButton(
+                      isTeamLobby,
+                      teams,
+                      participants,
+                    ),
+                  ),
+                )
+              : null,
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         child: Column(
@@ -241,6 +276,10 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 lobby['join_code'] != null) ...[
               _buildJoinCodeCard(lobby['join_code']?.toString() ?? ''),
               const SizedBox(height: 24),
+            ],
+            if (_isBeforeStart) ...[
+              _buildWaitingCard(),
+              const SizedBox(height: 20),
             ],
             if (_isSuperAdmin) ...[
               _buildTestModeCard(),
@@ -657,6 +696,17 @@ class _LobbyScreenState extends State<LobbyScreen> {
   }
 
   Future<void> _autoPlayMatches() async {
+    if (_isBeforeStart && !_isSuperAdmin) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Negalima žaisti prieš pradžios datą'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     try {
       final completed = await BlitzService.autoPlayMatches(widget.lobbyId);
 
@@ -1217,6 +1267,118 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
+  Widget _buildWaitingCard() {
+    final duration = _timeUntilStart;
+    if (duration == null) return const SizedBox.shrink();
+
+    final String label;
+    if (duration.inDays > 0) {
+      label = 'Prasidės po ${duration.inDays} d.';
+    } else if (duration.inHours > 0) {
+      label = 'Prasidės po ${duration.inHours} val.';
+    } else if (duration.inMinutes > 0) {
+      label = 'Prasidės po ${duration.inMinutes} min.';
+    } else {
+      label = 'Netrukus prasidės';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.clock, color: Colors.orange, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'LAUKIMAS PRIEŠ PRADŽIĄ',
+                      style: TextStyle(
+                        color: Colors.orange,
+                        fontFamily: 'Anton',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Kol lobby nepradėtas - galima kviesti dalyvius, tvarkyti komandas. '
+            'Mačų generavimas prasidės po pradžios datos.',
+            style: TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEarlyStartTestButton(
+    bool isTeamLobby,
+    List<Map<String, dynamic>> teams,
+    List<Map<String, dynamic>> participants,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.orange, width: 1),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.testTube, color: Colors.orange, size: 16),
+              SizedBox(width: 6),
+              Text(
+                'SUPER ADMIN TEST MODE',
+                style: TextStyle(
+                  color: Colors.orange,
+                  fontFamily: 'Anton',
+                  fontSize: 11,
+                  letterSpacing: 1.2,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Įprasti vartotojai negalėtų dabar pradėti - prieš start_date',
+            style: TextStyle(
+              color: Colors.orange.withValues(alpha: 0.7),
+              fontSize: 10,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _buildGenerateMatchesButton(isTeamLobby, teams, participants),
+        ],
+      ),
+    );
+  }
+
   Widget _buildGenerateMatchesButton(
     bool isTeamLobby,
     List<Map<String, dynamic>> teams,
@@ -1392,8 +1554,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
     final isBye = details['is_bye'] == true;
 
     if (isBye) {
-      final byePlayer = (match['player1'] as Map?) ?? {};
-      final byeName = byePlayer['nickname']?.toString() ?? '—';
+      final byeName = details['team1_name']?.toString() ??
+          (match['player1'] as Map?)?['nickname']?.toString() ??
+          '—';
       return Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(12),
@@ -1727,6 +1890,16 @@ class _LobbyScreenState extends State<LobbyScreen> {
   }
 
   Future<void> _generateMatches() async {
+    if (_isBeforeStart && !_isSuperAdmin) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Negalima generuoti mačų prieš pradžios datą'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     if (_generatingMatches) return;
     setState(() => _generatingMatches = true);
     try {

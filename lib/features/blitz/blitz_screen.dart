@@ -28,6 +28,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
   bool _loadingBp = true;
 
   List<Map<String, dynamic>> _activeLobbies = [];
+  List<Map<String, dynamic>> _upcomingLobbies = [];
   List<Map<String, dynamic>> _myLobbies = [];
   bool _loadingLobbies = false;
   List<String> _userSports = [];
@@ -101,32 +102,31 @@ class _BlitzScreenState extends State<BlitzScreen> {
     }
   }
 
+  List<Map<String, dynamic>> _filterBySport(List<Map<String, dynamic>> list) {
+    if (_sportFilter != 'VISI') {
+      return list
+          .where((l) => l['sport']?.toString() == _sportFilter)
+          .toList();
+    }
+    if (_userSports.isEmpty) return list;
+    return list
+        .where((l) => _userSports.contains(l['sport']?.toString()))
+        .toList();
+  }
+
   Future<void> _loadLobbies() async {
     if (!mounted) return;
     setState(() => _loadingLobbies = true);
     try {
-      final all = await BlitzService.loadActiveLobbies();
-
-      final visible = all.where((l) {
-        final status = l['status']?.toString();
-        return status == 'open' || status == 'in_progress';
-      }).toList();
-
-      final filtered = _sportFilter == 'VISI'
-          ? visible
-              .where(
-                (l) =>
-                    _userSports.isEmpty ||
-                    _userSports.contains(l['sport']?.toString()),
-              )
-              .toList()
-          : visible
-              .where((l) => l['sport']?.toString() == _sportFilter)
-              .toList();
+      final results = await Future.wait([
+        BlitzService.loadActiveLobbies(),
+        BlitzService.loadUpcomingLobbies(),
+      ]);
 
       if (!mounted) return;
       setState(() {
-        _activeLobbies = filtered;
+        _activeLobbies = _filterBySport(results[0]);
+        _upcomingLobbies = _filterBySport(results[1]);
         _loadingLobbies = false;
       });
     } catch (e) {
@@ -495,13 +495,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
             ..._myLobbies.map((l) => _buildMyLobbyCard(p, l)),
             const SizedBox(height: 24),
           ],
-          const QortSectionHeader(
-            title: 'Aktyvūs objektai',
-            accent: _accent,
-            icon: LucideIcons.mapPin,
-          ),
           if (_userSports.isNotEmpty) ...[
-            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -526,8 +520,8 @@ class _BlitzScreenState extends State<BlitzScreen> {
                 );
               }).toList(),
             ),
+            const SizedBox(height: 16),
           ],
-          const SizedBox(height: 10),
           if (_loadingLobbies)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
@@ -535,10 +529,33 @@ class _BlitzScreenState extends State<BlitzScreen> {
                 child: CircularProgressIndicator(color: _accent),
               ),
             )
-          else if (_activeLobbies.isEmpty)
+          else if (_activeLobbies.isEmpty && _upcomingLobbies.isEmpty)
             _buildEmptyLobbies(p)
-          else
-            ..._activeLobbies.map((lobby) => _buildLobbyCard(p, lobby)),
+          else ...[
+            if (_upcomingLobbies.isNotEmpty) ...[
+              QortSectionHeader(
+                title: 'PLANUOJAMI (${_upcomingLobbies.length})',
+                accent: _accent,
+                icon: LucideIcons.calendarClock,
+              ),
+              const SizedBox(height: 8),
+              ..._upcomingLobbies.map(
+                (lobby) => _buildLobbyCard(p, lobby, isUpcoming: true),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (_activeLobbies.isNotEmpty) ...[
+              QortSectionHeader(
+                title: 'AKTYVŪS (${_activeLobbies.length})',
+                accent: _accent,
+                icon: LucideIcons.play,
+              ),
+              const SizedBox(height: 8),
+              ..._activeLobbies.map(
+                (lobby) => _buildLobbyCard(p, lobby, isUpcoming: false),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -640,7 +657,11 @@ class _BlitzScreenState extends State<BlitzScreen> {
     );
   }
 
-  Widget _buildLobbyCard(dynamic p, Map<String, dynamic> lobby) {
+  Widget _buildLobbyCard(
+    dynamic p,
+    Map<String, dynamic> lobby, {
+    bool isUpcoming = false,
+  }) {
     final sport = lobby['sport']?.toString() ?? '';
     final format = lobby['format']?.toString() ?? '';
     final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
@@ -650,6 +671,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
     final hostPhoto = host?['photo_url']?.toString();
     final participantsCount = _participantCount(lobby);
     final title = lobby['name']?.toString() ?? '$sport · $format';
+    final startRaw = lobby['start_date']?.toString();
 
     return InkWell(
       onTap: () => _joinLobbyByCard(lobby),
@@ -660,7 +682,11 @@ class _BlitzScreenState extends State<BlitzScreen> {
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _accent.withValues(alpha: 0.3)),
+          border: Border.all(
+            color: isUpcoming
+                ? Colors.orange.withValues(alpha: 0.4)
+                : _accent.withValues(alpha: 0.3),
+          ),
         ),
         child: Row(
           children: [
@@ -689,8 +715,17 @@ class _BlitzScreenState extends State<BlitzScreen> {
                     '$hostName · $sport${lobby['city'] != null && lobby['city'].toString().isNotEmpty ? ' · ${lobby['city']}' : ''}',
                     style: TextStyle(color: p.textSecondary, fontSize: 12),
                   ),
+                  if (isUpcoming && startRaw != null)
+                    Text(
+                      'Pradeda: ${_formatRelativeDate(startRaw)}',
+                      style: const TextStyle(
+                        color: Colors.orange,
+                        fontSize: 11,
+                      ),
+                    ),
                   Text(
-                    '$participantsCount/$maxTeams · Kodas: $joinCode',
+                    '$participantsCount/$maxTeams'
+                    '${joinCode.isNotEmpty ? ' · Kodas: $joinCode' : ''}',
                     style: const TextStyle(color: _accent, fontSize: 11),
                   ),
                 ],
@@ -701,6 +736,21 @@ class _BlitzScreenState extends State<BlitzScreen> {
         ),
       ),
     );
+  }
+
+  String _formatRelativeDate(String iso) {
+    final d = DateTime.parse(iso).toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diffDays = day.difference(today).inDays;
+    final time =
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    if (diffDays == 0) return 'Šiandien $time';
+    if (diffDays == 1) return 'Rytoj';
+    if (diffDays == 2) return 'Poryt';
+    if (diffDays > 2) return 'Po $diffDays d.';
+    return '${d.day}.${d.month}';
   }
 
   Widget _buildEmptyLobbies(dynamic p) {

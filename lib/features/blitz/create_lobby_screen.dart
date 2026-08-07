@@ -30,14 +30,17 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
 
   String? _selectedSport;
   String _selectedFormatCode = '3x3';
+  bool _isCustomFormat = false;
+  String? _customFormat;
   String _visibility = 'open';
   String _matchFormat = 'round_robin';
   String _lobbyName = '';
   String _city = '';
   String _venue = '';
   String _locationNotes = '';
-  double _maxParticipants = 4;
+  int _slotsCount = 4; // bracket vietos (dalyviai arba komandos)
   int _durationDays = 1; // default: 1 diena
+  DateTime _startDate = DateTime.now();
 
   @override
   void initState() {
@@ -92,31 +95,17 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
   }
 
   int _teamSizeFromFormatStr(String format) {
-    switch (format.toLowerCase()) {
-      case '1v1':
-        return 1;
-      case '2v2':
-        return 2;
-      case '3v3':
-      case '3x3':
-        return 3;
-      case '5v5':
-        return 5;
-      default:
-        return 1;
+    final f = format.toLowerCase().trim();
+    final m = RegExp(r'^(\d+)[vx](\d+)$').firstMatch(f);
+    if (m != null) {
+      return int.tryParse(m.group(1)!) ?? 1;
     }
+    return 1;
   }
 
-  int get _teamCount {
-    final teamSize = _teamSizeFromFormatStr(_selectedFormatCode);
-    return (_maxParticipants / teamSize).ceil();
-  }
+  int _getTeamSize() => _teamSizeFromFormatStr(_selectedFormatCode);
 
-  double get _price => BlitzService.calculatePrice(
-        _pricingTiers,
-        _maxParticipants.round(),
-        _selectedFormatCode,
-      );
+  int get _totalPlayers => _slotsCount * _getTeamSize();
 
   Future<void> _createLobby() async {
     final sport = _selectedSport;
@@ -139,7 +128,7 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
           setState(() => _creating = true);
         } else if (limitCheck['reason'] == 'max_reached') {
           final maxPremium =
-              (limitCheck['max_premium'] as num?)?.toInt() ?? 5;
+              (limitCheck['max_premium'] as num?)?.toInt() ?? 8;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -163,15 +152,19 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
       }
 
       // 2. Kurti lobby
+      final teamSize = _getTeamSize();
       final lobby = await BlitzService.createLobby(
         sport: sport,
         format: _selectedFormatCode,
-        maxParticipants: _maxParticipants.round(),
+        maxParticipants: _totalPlayers,
+        slotsCount: _slotsCount,
         matchesToWin: 1,
         validFor: Duration(days: _durationDays),
+        startDate: _startDate,
         visibility: _visibility,
         matchFormat: _matchFormat,
         name: _lobbyName.isEmpty ? null : _lobbyName,
+        teamSize: teamSize > 1 ? '${teamSize}v$teamSize' : '1v1',
         city: _city.isEmpty ? null : _city,
         venue: _venue.isEmpty ? null : _venue,
         locationNotes: _locationNotes.isEmpty ? null : _locationNotes,
@@ -390,10 +383,11 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                           if (val == null) return;
                           setState(() {
                             _selectedSport = val;
+                            _isCustomFormat = false;
+                            _customFormat = null;
                             final codes = _formatCodesForSport(val);
-                            if (!codes.contains(_selectedFormatCode)) {
-                              _selectedFormatCode = codes.first;
-                            }
+                            _selectedFormatCode =
+                                codes.isNotEmpty ? codes.first : '1v1';
                           });
                         },
                       ),
@@ -404,30 +398,7 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                       const SizedBox(height: 24),
                       _sectionLabel('FORMATAS'),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: formats.map((code) {
-                          final selected = code == _selectedFormatCode;
-                          return ChoiceChip(
-                            label: Text(_formatLabel(code)),
-                            selected: selected,
-                            selectedColor: _accent.withValues(alpha: 0.25),
-                            backgroundColor: p.surface,
-                            labelStyle: TextStyle(
-                              color: selected ? _accent : p.textPrimary,
-                              fontWeight:
-                                  selected ? FontWeight.bold : FontWeight.normal,
-                            ),
-                            side: BorderSide(
-                              color: selected ? _accent : p.border,
-                            ),
-                            onSelected: (_) => setState(
-                              () => _selectedFormatCode = code,
-                            ),
-                          );
-                        }).toList(),
-                      ),
+                      _buildFormatSelector(p, formats),
                       const SizedBox(height: 24),
                       _sectionLabel('MAČŲ FORMATAS'),
                       const SizedBox(height: 10),
@@ -437,62 +408,15 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                       const SizedBox(height: 10),
                       _buildDurationSelector(p),
                       const SizedBox(height: 24),
-                      _sectionLabel('MAKS. DALYVIŲ'),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${_maxParticipants.round()} žaidėjų',
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _accent.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Text(
-                                  '${_maxParticipants.round()}',
-                                  style: const TextStyle(
-                                    color: _accent,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  '$_teamCount kmd.',
-                                  style: TextStyle(
-                                    color: _accent.withValues(alpha: 0.7),
-                                    fontSize: 9,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        value: _maxParticipants,
-                        min: 2,
-                        max: 24,
-                        divisions: 22,
-                        activeColor: _accent,
-                        inactiveColor: p.border,
-                        label: _maxParticipants.round().toString(),
-                        onChanged: (v) => setState(() => _maxParticipants = v),
-                      ),
+                      _sectionLabel('PRADŽIA'),
+                      const SizedBox(height: 10),
+                      _buildStartDateSelector(p),
+                      const SizedBox(height: 24),
+                      _sectionLabel('VIETŲ SKAIČIUS'),
+                      const SizedBox(height: 10),
+                      _buildSlotsSelector(p),
                       const SizedBox(height: 16),
-                      _pricingCard(p),
+                      _buildPriceIndicator(),
                     ],
                   ),
                 ),
@@ -557,6 +481,123 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
         );
       }).toList(),
     );
+  }
+
+  Widget _buildStartDateSelector(dynamic p) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final startDay =
+        DateTime(_startDate.year, _startDate.month, _startDate.day);
+    final endDate = _startDate.add(Duration(days: _durationDays));
+
+    final options = <Map<String, dynamic>>[
+      {'label': 'Šiandien', 'offset': 0},
+      {'label': 'Rytoj', 'offset': 1},
+      {'label': 'Poryt', 'offset': 2},
+      {'label': 'Pasirinkti', 'offset': null},
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: options.map((opt) {
+            final offset = opt['offset'] as int?;
+            final isCustom = offset == null;
+            final bool selected;
+            if (isCustom) {
+              selected = startDay.difference(today).inDays > 2;
+            } else {
+              selected = startDay == today.add(Duration(days: offset));
+            }
+
+            return ChoiceChip(
+              label: Text(opt['label'] as String),
+              selected: selected,
+              selectedColor: _accent.withValues(alpha: 0.25),
+              backgroundColor: p.surface,
+              labelStyle: TextStyle(
+                color: selected ? _accent : p.textPrimary,
+                fontWeight:
+                    selected ? FontWeight.bold : FontWeight.normal,
+              ),
+              side: BorderSide(
+                color: selected ? _accent : p.border,
+              ),
+              onSelected: (_) async {
+                if (isCustom) {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _startDate.isBefore(now) ? now : _startDate,
+                    firstDate: today,
+                    lastDate: today.add(const Duration(days: 60)),
+                    builder: (context, child) => Theme(
+                      data: Theme.of(context).copyWith(
+                        colorScheme: const ColorScheme.dark(
+                          primary: _accent,
+                          onPrimary: Colors.black,
+                          surface: Color(0xFF1A1A1A),
+                          onSurface: Colors.white,
+                        ),
+                      ),
+                      child: child!,
+                    ),
+                  );
+                  if (picked != null) {
+                    setState(() => _startDate = picked);
+                  }
+                } else if (offset == 0) {
+                  setState(() => _startDate = DateTime.now());
+                } else {
+                  setState(() {
+                    _startDate = today.add(Duration(days: offset));
+                  });
+                }
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: _accent.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              const Icon(LucideIcons.calendarClock, color: _accent, size: 16),
+              const SizedBox(width: 8),
+              Text(
+                '${_formatLtDate(_startDate)} → ${_formatLtDate(endDate)}',
+                style: TextStyle(color: p.textSecondary, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatLtDate(DateTime d) {
+    const months = [
+      '',
+      'sausio',
+      'vasario',
+      'kovo',
+      'balandžio',
+      'gegužės',
+      'birželio',
+      'liepos',
+      'rugpjūčio',
+      'rugsėjo',
+      'spalio',
+      'lapkričio',
+      'gruodžio',
+    ];
+    return '${d.day} ${months[d.month]}';
   }
 
   Widget _buildLocationSection(dynamic p) {
@@ -648,6 +689,393 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
       ),
       style: TextStyle(color: p.textPrimary),
       onChanged: (v) => setState(() => _lobbyName = v.trim()),
+    );
+  }
+
+  Widget _buildSlotsSelector(dynamic p) {
+    final teamSize = _getTeamSize();
+    final totalPlayers = _totalPlayers;
+    final unitLabel = teamSize > 1 ? 'kom.' : 'dalyv.';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [2, 4, 6, 8, 10, 12, 14, 16].map((slots) {
+            final selected = _slotsCount == slots;
+            return ChoiceChip(
+              label: Text('$slots $unitLabel'),
+              selected: selected,
+              selectedColor: _accent.withValues(alpha: 0.25),
+              backgroundColor: p.surface,
+              labelStyle: TextStyle(
+                color: selected ? _accent : p.textPrimary,
+                fontWeight:
+                    selected ? FontWeight.bold : FontWeight.normal,
+                fontSize: 12,
+              ),
+              side: BorderSide(
+                color: selected ? _accent : p.border,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              onSelected: (_) => setState(() => _slotsCount = slots),
+            );
+          }).toList(),
+        ),
+        if (teamSize > 1) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(
+                LucideIcons.users,
+                color: _accent.withValues(alpha: 0.6),
+                size: 14,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '= $totalPlayers dalyviai iš viso',
+                style: TextStyle(
+                  color: _accent.withValues(alpha: 0.85),
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPriceIndicator() {
+    final teamSize = _getTeamSize();
+    final totalPlayers = _totalPlayers;
+    final unitLabel = teamSize > 1 ? 'komandos' : 'dalyviai';
+    final price =
+        BlitzService.calculatePriceBySlots(_pricingTiers, _slotsCount);
+
+    late final Color color;
+    late final IconData icon;
+    late final String label;
+
+    if (price <= 0) {
+      color = Colors.green;
+      icon = LucideIcons.gift;
+      label = 'NEMOKAMAI';
+    } else if (price <= 10) {
+      color = Colors.orange;
+      icon = LucideIcons.euro;
+      label = '${price.toStringAsFixed(0)} €';
+    } else {
+      color = const Color(0xFFEF4444);
+      icon = LucideIcons.euro;
+      label = '${price.toStringAsFixed(0)} €';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                Text(
+                  '$_slotsCount $unitLabel'
+                  '${teamSize > 1 ? ' ($totalPlayers dalyvių)' : ''}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormatSelector(dynamic p, List<String> officialFormats) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ...officialFormats.map((code) {
+              final selected =
+                  !_isCustomFormat && code == _selectedFormatCode;
+              return ChoiceChip(
+                label: Text(_formatLabel(code)),
+                selected: selected,
+                selectedColor: _accent.withValues(alpha: 0.25),
+                backgroundColor: p.surface,
+                labelStyle: TextStyle(
+                  color: selected ? _accent : p.textPrimary,
+                  fontWeight:
+                      selected ? FontWeight.bold : FontWeight.normal,
+                ),
+                side: BorderSide(
+                  color: selected ? _accent : p.border,
+                ),
+                onSelected: (_) => setState(() {
+                  _selectedFormatCode = code;
+                  _isCustomFormat = false;
+                  _customFormat = null;
+                }),
+              );
+            }),
+            ChoiceChip(
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.plus,
+                    size: 12,
+                    color: _isCustomFormat ? _accent : p.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  const Text('Kiti formatai'),
+                ],
+              ),
+              selected: _isCustomFormat,
+              selectedColor: _accent.withValues(alpha: 0.25),
+              backgroundColor: p.surface,
+              labelStyle: TextStyle(
+                color: _isCustomFormat ? _accent : p.textPrimary,
+                fontWeight:
+                    _isCustomFormat ? FontWeight.bold : FontWeight.normal,
+              ),
+              side: BorderSide(
+                color: _isCustomFormat ? _accent : p.border,
+              ),
+              onSelected: (_) {
+                setState(() => _isCustomFormat = true);
+                _showCustomFormatDialog(p, officialFormats);
+              },
+            ),
+          ],
+        ),
+        if (_isCustomFormat && _customFormat != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(LucideIcons.settings, color: _accent, size: 14),
+              const SizedBox(width: 6),
+              Text(
+                'Custom: $_customFormat',
+                style: const TextStyle(
+                  color: _accent,
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: () => _showCustomFormatDialog(p, officialFormats),
+                child: Text(
+                  'keisti',
+                  style: TextStyle(
+                    color: _accent.withValues(alpha: 0.7),
+                    fontSize: 11,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _showCustomFormatDialog(
+    dynamic p,
+    List<String> officialFormats,
+  ) async {
+    final parts = (_customFormat ?? '1v1')
+        .toLowerCase()
+        .split(RegExp(r'[vx]'));
+    final p1Ctrl = TextEditingController(
+      text: parts.isNotEmpty ? parts[0] : '1',
+    );
+    final p2Ctrl = TextEditingController(
+      text: parts.length > 1 ? parts[1] : '1',
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'CUSTOM FORMATAS',
+          style: TextStyle(
+            color: _accent,
+            fontFamily: 'Anton',
+            letterSpacing: 1.5,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Kiek dalyvių kiekvienoje komandoje?',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: p1Ctrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
+                    decoration: InputDecoration(
+                      labelText: 'Komanda 1',
+                      labelStyle:
+                          const TextStyle(color: _accent, fontSize: 11),
+                      border: const OutlineInputBorder(),
+                      enabledBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white24),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: _accent),
+                      ),
+                    ),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'v',
+                    style: TextStyle(
+                      color: _accent,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: p2Ctrl,
+                    keyboardType: TextInputType.number,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
+                    decoration: InputDecoration(
+                      labelText: 'Komanda 2',
+                      labelStyle:
+                          const TextStyle(color: _accent, fontSize: 11),
+                      border: const OutlineInputBorder(),
+                      enabledBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white24),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: _accent),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: Colors.orange.withValues(alpha: 0.3),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(LucideIcons.info, color: Colors.orange, size: 14),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Custom formatas — ne oficialios sporto taisyklės',
+                      style: TextStyle(color: Colors.orange, fontSize: 10),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              setState(() {
+                _isCustomFormat = false;
+                _customFormat = null;
+                _selectedFormatCode = officialFormats.isNotEmpty
+                    ? officialFormats.first
+                    : '1v1';
+              });
+            },
+            child: const Text(
+              'Atšaukti',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final side1 = int.tryParse(p1Ctrl.text.trim()) ?? 0;
+              final side2 = int.tryParse(p2Ctrl.text.trim()) ?? 0;
+
+              if (side1 < 1 ||
+                  side1 > 20 ||
+                  side2 < 1 ||
+                  side2 > 20) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text('Skaičius turi būti 1–20'),
+                  ),
+                );
+                return;
+              }
+
+              setState(() {
+                _customFormat = '${side1}v$side2';
+                _selectedFormatCode = _customFormat!;
+                _isCustomFormat = true;
+              });
+              Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _accent,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Nustatyti'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -817,68 +1245,6 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
         color: QortColors.textSecondary,
         fontSize: 12,
         letterSpacing: 1,
-      ),
-    );
-  }
-
-  Widget _pricingCard(dynamic p) {
-    final price = _price;
-    final isFree = price <= 0;
-    final maxP = _maxParticipants.round();
-    final teamCount = _teamCount;
-    final teamLabel =
-        teamCount == 1 ? 'komandos' : 'komandų';
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isFree
-              ? Colors.green.withValues(alpha: 0.4)
-              : _accent.withValues(alpha: 0.4),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isFree ? LucideIcons.gift : LucideIcons.creditCard,
-            color: isFree ? Colors.green : _accent,
-            size: 28,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isFree ? 'NEMOKAMA' : 'KŪRĖJO MOKESTIS',
-                  style: GoogleFonts.oswald(
-                    color: p.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  isFree
-                      ? 'Iki $teamCount $teamLabel ($maxP dalyviai) — nemokamai'
-                      : '€${price.toStringAsFixed(2)} už $teamCount $teamLabel ($maxP dalyviai)',
-                  style: TextStyle(color: p.textSecondary, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            isFree ? '€0' : '€${price.toStringAsFixed(2)}',
-            style: GoogleFonts.bebasNeue(
-              fontSize: 28,
-              color: isFree ? Colors.green : _accent,
-            ),
-          ),
-        ],
       ),
     );
   }

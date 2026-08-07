@@ -14,6 +14,7 @@ import '../../core/theme/qort_theme.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/services/user_profile_loader.dart';
+import '../../core/services/blitz_service.dart';
 import '../../core/utils/sport_levels.dart';
 import '../../core/utils/sport_icons.dart';
 import 'user_model.dart';
@@ -454,6 +455,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
 
+            const SizedBox(height: 16),
+
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: FutureBuilder<Map<String, dynamic>>(
+                future: BlitzService.getUserBlitzStats(widget.user.id),
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData) return const SizedBox.shrink();
+                  final stats = snapshot.data!;
+                  const blitz = Color(0xFFD946EF);
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: blitz.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: blitz.withValues(alpha: 0.3)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(LucideIcons.zap, color: blitz, size: 16),
+                            SizedBox(width: 8),
+                            Text(
+                              'BLITZ STATISTIKA',
+                              style: TextStyle(
+                                color: blitz,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Anton',
+                                letterSpacing: 1.5,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            _blitzStatBadge(
+                              '${stats['organized']}',
+                              'Organizuota',
+                              Colors.orange,
+                            ),
+                            _blitzStatBadge(
+                              '${stats['matches_won']}',
+                              'Laimėta',
+                              Colors.green,
+                            ),
+                            _blitzStatBadge(
+                              '${stats['matches_lost']}',
+                              'Pralaimėta',
+                              Colors.red,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+
             const SizedBox(height: 30),
 
             if (widget.user.sportsList.isNotEmpty)
@@ -685,6 +749,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   // KORTELĖS
+  Widget _blitzStatBadge(String value, String label, Color color) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 24,
+              fontFamily: 'Anton',
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(
+              color: QortColors.textSecondary,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPointsCard(
     String title,
     String value,
