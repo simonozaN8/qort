@@ -130,6 +130,9 @@ class BlitzService {
     String? venue,
     String? locationNotes,
     DateTime? startDate,
+    bool hostParticipates = true,
+    int? groupCount,
+    int? groupAdvanceCount,
   }) async {
     final hostId = _client.auth.currentUser?.id;
     if (hostId == null) {
@@ -186,6 +189,10 @@ class BlitzService {
       if (venue != null && venue.trim().isNotEmpty) 'venue': venue.trim(),
       if (locationNotes != null && locationNotes.trim().isNotEmpty)
         'location_notes': locationNotes.trim(),
+      if (matchFormat == 'groups_playoff') ...{
+        'group_count': groupCount ?? 2,
+        'group_advance_count': groupAdvanceCount ?? 2,
+      },
     };
 
     if (!isSuperAdmin && priceEur > 0) {
@@ -206,13 +213,15 @@ class BlitzService {
       });
     }
 
-    final bpSnapshot = (profile?['blitz_points'] as num?)?.toInt() ?? 0;
-
-    await _client.from('blitz_participants').insert({
-      'lobby_id': lobby['id'],
-      'user_id': hostId,
-      'bp_snapshot': bpSnapshot,
-    });
+    // Host į dalyvius — tik jei dalyvauja
+    if (hostParticipates) {
+      final bpSnapshot = (profile?['blitz_points'] as num?)?.toInt() ?? 0;
+      await _client.from('blitz_participants').insert({
+        'lobby_id': lobby['id'],
+        'user_id': hostId,
+        'bp_snapshot': bpSnapshot,
+      });
+    }
 
     // XP skiria UI per PointsAwardService.awardXpAction
     return lobby;
@@ -342,6 +351,11 @@ class BlitzService {
 
     final id = lobby['id'].toString();
 
+    // Host atidaro savo lobby be auto-join (gali būti tik organizatorius)
+    if (lobby['host_id']?.toString() == userId) {
+      return {...lobby, 'newly_joined': false};
+    }
+
     final existing = await _client
         .from('blitz_participants')
         .select('id')
@@ -393,10 +407,8 @@ class BlitzService {
     if (lobby == null) throw Exception('Lobby nerasta');
 
     final lobbyMap = Map<String, dynamic>.from(lobby as Map);
-    final hostId = lobbyMap['host_id']?.toString();
-    if (hostId != null) {
-      await _ensureHostParticipant(lobbyId, hostId);
-    }
+    // NEKVIEČIAME _ensureHostParticipant — host gali būti tik organizatorius
+    // (hostParticipates=false). Anksčiau čia auto-insert'as perrašydavo tą pasirinkimą.
 
     final participants = await _client
         .from('blitz_participants')
@@ -756,20 +768,357 @@ class BlitzService {
 
     final lobby = await _client
         .from('blitz_lobbies')
-        .select('match_format, format')
+        .select('match_format, format, group_advance_count')
         .eq('id', lobbyId)
         .single();
 
     final lobbyMap = Map<String, dynamic>.from(lobby as Map);
     final matchFormat = lobbyMap['match_format']?.toString() ?? 'round_robin';
     final lobbyFormat = lobbyMap['format']?.toString() ?? '1v1';
+    final groupAdvance =
+        (lobbyMap['group_advance_count'] as num?)?.toInt() ?? 2;
     final formatLower = lobbyFormat.toLowerCase().trim();
 
-    if (formatLower == '1v1' || formatLower == '1x1' || formatLower == 'singles') {
+    if (matchFormat == 'groups_playoff') {
+      return _generateGroupStageMatches(
+        lobbyId,
+        lobbyFormat,
+        groupAdvance,
+      );
+    }
+
+    if (formatLower == '1v1' ||
+        formatLower == '1x1' ||
+        formatLower == 'singles') {
       return _generate1v1Matches(lobbyId, matchFormat);
     }
 
     return _generateTeamMatches(lobbyId, matchFormat);
+  }
+
+  /// Grupių etapas (round-robin viduje grupių). Playoff generuojamas vėliau.
+  static Future<List<Map<String, dynamic>>> _generateGroupStageMatches(
+    String lobbyId,
+    String lobbyFormat,
+    int advanceCount,
+  ) async {
+    final formatLower = lobbyFormat.toLowerCase().trim();
+    final isTeam = !(formatLower == '1v1' ||
+        formatLower == '1x1' ||
+        formatLower == 'singles');
+
+    final entities = <String>[];
+    final teamPlayersMap = <String, List<String>>{};
+    final teamNamesMap = <String, String>{};
+
+    if (isTeam) {
+      final teams = await _client
+          .from('blitz_teams')
+          .select('id, name, team_number')
+          .eq('lobby_id', lobbyId)
+          .order('team_number');
+
+      for (final raw in (teams as List)) {
+        final t = Map<String, dynamic>.from(raw as Map);
+        final teamId = t['id']?.toString();
+        if (teamId == null) continue;
+        final players = await _client
+            .from('blitz_participants')
+            .select('user_id')
+            .eq('team_id', teamId);
+        final playerIds = (players as List)
+            .map((p) => (p as Map)['user_id']?.toString())
+            .whereType<String>()
+            .toList();
+        if (playerIds.isEmpty) continue;
+        teamPlayersMap[teamId] = playerIds;
+        teamNamesMap[teamId] = t['name']?.toString() ?? 'Komanda';
+        entities.add(teamId);
+      }
+    } else {
+      final participants = await _client
+          .from('blitz_participants')
+          .select('user_id')
+          .eq('lobby_id', lobbyId);
+      final seen = <String>{};
+      for (final raw in (participants as List)) {
+        final id = (raw as Map)['user_id']?.toString();
+        if (id == null || id.isEmpty) continue;
+        if (seen.add(id)) entities.add(id);
+      }
+    }
+
+    if (entities.length < 4) {
+      throw Exception(
+        'Groups+Playoff reikia bent 4 ${isTeam ? "komandų" : "dalyvių"}',
+      );
+    }
+
+    final lobbyMeta = await _client
+        .from('blitz_lobbies')
+        .select('group_count')
+        .eq('id', lobbyId)
+        .single();
+    var groupCount = (lobbyMeta['group_count'] as num?)?.toInt() ?? 2;
+    if (groupCount < 2) groupCount = 2;
+    // Bent 2 entity per grupę
+    while (groupCount > 1 && (entities.length ~/ groupCount) < 2) {
+      groupCount--;
+    }
+
+    entities.shuffle(Random());
+
+    final n = entities.length;
+    final baseSize = n ~/ groupCount;
+    final remainder = n % groupCount;
+    final groups = <List<String>>[];
+    var idx = 0;
+    for (var g = 0; g < groupCount; g++) {
+      final gSize = g < remainder ? baseSize + 1 : baseSize;
+      groups.add(entities.sublist(idx, idx + gSize));
+      idx += gSize;
+    }
+
+    final matches = <Map<String, dynamic>>[];
+    final now = DateTime.now().toUtc().toIso8601String();
+
+    for (var g = 0; g < groups.length; g++) {
+      final group = groups[g];
+      var matchNum = 1;
+      for (var i = 0; i < group.length; i++) {
+        for (var j = i + 1; j < group.length; j++) {
+          final details = <String, dynamic>{
+            'match_type': 'blitz',
+            'lobby_id': lobbyId,
+            'is_group_stage': true,
+            'group_num': g + 1,
+            'group_advance_count': advanceCount,
+          };
+
+          String? p1Id;
+          String? p2Id;
+
+          if (isTeam) {
+            p1Id = teamPlayersMap[group[i]]?.first;
+            p2Id = teamPlayersMap[group[j]]?.first;
+            details['team1_id'] = group[i];
+            details['team2_id'] = group[j];
+            details['team1_name'] = teamNamesMap[group[i]];
+            details['team2_name'] = teamNamesMap[group[j]];
+            details['team1_players'] = teamPlayersMap[group[i]];
+            details['team2_players'] = teamPlayersMap[group[j]];
+          } else {
+            p1Id = group[i];
+            p2Id = group[j];
+          }
+
+          if (p1Id == null || p2Id == null) continue;
+
+          final m = await _client
+              .from('matches')
+              .insert({
+                'player1_id': p1Id,
+                'player2_id': p2Id,
+                'status': 'scheduled',
+                'tournament_id': null,
+                'round': 0,
+                'match_num': matchNum++,
+                'bracket_type': 'group_${g + 1}',
+                'match_date': now,
+                'match_details': details,
+              })
+              .select()
+              .single();
+          matches.add(Map<String, dynamic>.from(m as Map));
+        }
+      }
+    }
+
+    await _client.from('blitz_lobbies').update({
+      'status': 'in_progress',
+      'group_count': groupCount,
+      'group_advance_count': advanceCount,
+    }).eq('id', lobbyId);
+
+    debugPrint(
+      'Blitz groups: lobby=$lobbyId groups=$groupCount '
+      'sizes=${groups.map((g) => g.length).toList()} '
+      'entities=$n matches=${matches.length}',
+    );
+
+    return matches;
+  }
+
+  /// Playoff bracket iš grupių standings (top N iš kiekvienos).
+  static Future<List<Map<String, dynamic>>> _generatePlayoffFromGroups(
+    String lobbyId,
+    int advanceCount,
+  ) async {
+    final groupMatchesRaw = await _client
+        .from('matches')
+        .select(
+          'id, winner_id, player1_id, player2_id, status, match_details',
+        )
+        .filter('match_details->>lobby_id', 'eq', lobbyId)
+        .eq('round', 0);
+
+    final groupMatches = (groupMatchesRaw as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+
+    if (groupMatches.isEmpty) {
+      throw Exception('Nėra grupių etapo mačų');
+    }
+
+    final groups = <int, List<Map<String, dynamic>>>{};
+    for (final m in groupMatches) {
+      final details = _jsonMap(m['match_details']);
+      final gNum = (details['group_num'] as num?)?.toInt() ?? 1;
+      groups.putIfAbsent(gNum, () => []).add(m);
+    }
+
+    // groupNum -> {entityId -> wins}
+    final standings = <int, Map<String, int>>{};
+
+    for (final entry in groups.entries) {
+      final gNum = entry.key;
+      standings[gNum] = {};
+
+      for (final m in entry.value) {
+        final details = _jsonMap(m['match_details']);
+        final t1 = details['team1_id']?.toString();
+        final t2 = details['team2_id']?.toString();
+        final p1 = m['player1_id']?.toString();
+        final p2 = m['player2_id']?.toString();
+
+        if (t1 != null) {
+          standings[gNum]!.putIfAbsent(t1, () => 0);
+          if (t2 != null) standings[gNum]!.putIfAbsent(t2, () => 0);
+          final winnerTeam = details['winner_team_id']?.toString();
+          if (winnerTeam != null) {
+            standings[gNum]![winnerTeam] =
+                (standings[gNum]![winnerTeam] ?? 0) + 1;
+          }
+        } else {
+          if (p1 != null) standings[gNum]!.putIfAbsent(p1, () => 0);
+          if (p2 != null) standings[gNum]!.putIfAbsent(p2, () => 0);
+          final winnerId = m['winner_id']?.toString();
+          if (winnerId != null) {
+            standings[gNum]![winnerId] =
+                (standings[gNum]![winnerId] ?? 0) + 1;
+          }
+        }
+      }
+    }
+
+    final playoffEntities = <String>[];
+    final sortedGroups = standings.keys.toList()..sort();
+    for (final gNum in sortedGroups) {
+      final ranked = standings[gNum]!.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      for (var i = 0; i < advanceCount && i < ranked.length; i++) {
+        playoffEntities.add(ranked[i].key);
+      }
+    }
+
+    if (playoffEntities.length < 2) {
+      throw Exception('Nepavyko sudaryti playoff (per mažai kandidatų)');
+    }
+
+    final teamsData = await _client
+        .from('blitz_teams')
+        .select('id, name')
+        .eq('lobby_id', lobbyId);
+
+    final teamPlayersMap = <String, List<String>>{};
+    final teamNamesMap = <String, String>{};
+    for (final raw in (teamsData as List)) {
+      final t = Map<String, dynamic>.from(raw as Map);
+      final tid = t['id']?.toString();
+      if (tid == null) continue;
+      final players = await _client
+          .from('blitz_participants')
+          .select('user_id')
+          .eq('team_id', tid);
+      teamPlayersMap[tid] = (players as List)
+          .map((p) => (p as Map)['user_id']?.toString())
+          .whereType<String>()
+          .toList();
+      teamNamesMap[tid] = t['name']?.toString() ?? 'Komanda';
+    }
+
+    final isTeam = playoffEntities.any(teamPlayersMap.containsKey);
+    final bracket = _buildBracket(playoffEntities);
+    final matches = <Map<String, dynamic>>[];
+    final now = DateTime.now().toUtc().toIso8601String();
+    var matchNum = 1;
+
+    for (final b in bracket) {
+      final isBye = b['is_bye'] == 'true';
+      final p1 = b['player1'];
+      final p2 = b['player2'];
+
+      final details = <String, dynamic>{
+        'match_type': 'blitz',
+        'lobby_id': lobbyId,
+        'is_playoff': true,
+      };
+
+      String? p1Id;
+      String? p2Id;
+
+      if (isTeam && p1 != null && teamPlayersMap.containsKey(p1)) {
+        final t1Players = teamPlayersMap[p1] ?? [];
+        final t2Players =
+            p2 != null ? (teamPlayersMap[p2] ?? []) : <String>[];
+        if (t1Players.isEmpty) continue;
+        p1Id = t1Players.first;
+        p2Id = isBye ? null : (t2Players.isNotEmpty ? t2Players.first : null);
+        details['team1_id'] = p1;
+        details['team2_id'] = p2;
+        details['team1_name'] = teamNamesMap[p1];
+        details['team2_name'] = p2 != null ? teamNamesMap[p2] : null;
+        details['team1_players'] = t1Players;
+        details['team2_players'] = isBye ? null : t2Players;
+        if (isBye) details['winner_team_id'] = p1;
+      } else {
+        p1Id = p1;
+        p2Id = p2;
+      }
+
+      if (isBye) {
+        details['is_bye'] = true;
+        details['score_str'] = 'BYE';
+      }
+
+      final m = await _client
+          .from('matches')
+          .insert({
+            'player1_id': p1Id,
+            'player2_id': p2Id,
+            'status': isBye ? 'completed' : 'scheduled',
+            'winner_id': isBye && !isTeam ? p1Id : null,
+            'tournament_id': null,
+            'round': 1,
+            'match_num': matchNum++,
+            'bracket_type': 'main',
+            'match_date': now,
+            if (isBye) 'completed_at': now,
+            if (isBye) 'score_p1': 0,
+            if (isBye) 'score_p2': 0,
+            'match_details': details,
+          })
+          .select()
+          .single();
+      matches.add(Map<String, dynamic>.from(m as Map));
+    }
+
+    debugPrint(
+      'Blitz playoff: lobby=$lobbyId entities=${playoffEntities.length} '
+      'matches=${matches.length}',
+    );
+
+    return matches;
   }
 
   static Future<List<Map<String, dynamic>>> _generate1v1Matches(
@@ -1215,10 +1564,10 @@ class BlitzService {
   }
 
   /// Automatiškai užpildyti scheduled mačų rezultatus (test mode).
-  /// Single elimination: po rundos baigimo generuoja sekančią rundą.
+  /// Single elimination / Groups+Playoff: po rundos baigimo generuoja sekančią.
   static Future<int> autoPlayMatches(String lobbyId) async {
     var totalCompleted = 0;
-    const maxIterations = 10;
+    const maxIterations = 15;
 
     for (var iteration = 0; iteration < maxIterations; iteration++) {
       final matches = await _client
@@ -1228,8 +1577,6 @@ class BlitzService {
           .eq('status', 'scheduled');
 
       final scheduled = matches as List;
-      if (scheduled.isEmpty) break;
-
       final random = Random();
 
       for (final raw in scheduled) {
@@ -1306,16 +1653,56 @@ class BlitzService {
 
       final lobby = await _client
           .from('blitz_lobbies')
-          .select('match_format')
+          .select('match_format, group_advance_count')
           .eq('id', lobbyId)
           .single();
 
-      if (lobby['match_format']?.toString() != 'single_elimination') {
+      final format = lobby['match_format']?.toString() ?? 'round_robin';
+
+      if (format == 'groups_playoff') {
+        final groupMatches = await _client
+            .from('matches')
+            .select('id, status')
+            .filter('match_details->>lobby_id', 'eq', lobbyId)
+            .eq('round', 0);
+
+        final groupList = groupMatches as List;
+        final allGroupDone = groupList.isNotEmpty &&
+            groupList.every((m) => (m as Map)['status'] == 'completed');
+
+        final playoffMatches = await _client
+            .from('matches')
+            .select('id')
+            .filter('match_details->>lobby_id', 'eq', lobbyId)
+            .gte('round', 1);
+
+        final playoffList = playoffMatches as List;
+
+        if (allGroupDone && playoffList.isEmpty) {
+          final advance =
+              (lobby['group_advance_count'] as num?)?.toInt() ?? 2;
+          await _generatePlayoffFromGroups(lobbyId, advance);
+          continue;
+        }
+
+        if (playoffList.isNotEmpty) {
+          final generated = await _generateNextEliminationRound(lobbyId);
+          if (generated == 0) break;
+          continue;
+        }
+
+        // Grupių etapas dar nebaigtas arba nėra mačų
         break;
       }
 
-      final generated = await _generateNextEliminationRound(lobbyId);
-      if (generated == 0) break;
+      if (format == 'single_elimination') {
+        final generated = await _generateNextEliminationRound(lobbyId);
+        if (generated == 0) break;
+        continue;
+      }
+
+      // round_robin — viskas sugeneruota iš karto
+      break;
     }
 
     return totalCompleted;
@@ -1395,6 +1782,9 @@ class BlitzService {
 
     final now = DateTime.now().toUtc().toIso8601String();
     var generated = 0;
+    final isPlayoff = lastRound.any(
+      (m) => _jsonMap(m['match_details'])['is_playoff'] == true,
+    );
 
     if (isTeamBracket) {
       final teamMeta = <String, Map<String, dynamic>>{};
@@ -1431,6 +1821,7 @@ class BlitzService {
           'match_details': {
             'match_type': 'blitz',
             'lobby_id': lobbyId,
+            if (isPlayoff) 'is_playoff': true,
             'team1_id': t1Id,
             'team2_id': t2Id,
             'team1_name': t1['name'],
@@ -1455,6 +1846,7 @@ class BlitzService {
           'match_details': {
             'match_type': 'blitz',
             'lobby_id': lobbyId,
+            if (isPlayoff) 'is_playoff': true,
           },
         });
         generated++;
@@ -1462,33 +1854,6 @@ class BlitzService {
     }
 
     return generated;
-  }
-
-  static Future<void> _ensureHostParticipant(
-    String lobbyId,
-    String hostId,
-  ) async {
-    final existing = await _client
-        .from('blitz_participants')
-        .select('id')
-        .eq('lobby_id', lobbyId)
-        .eq('user_id', hostId)
-        .maybeSingle();
-
-    if (existing != null) return;
-
-    final profile = await _client
-        .from('profiles')
-        .select('blitz_points')
-        .eq('id', hostId)
-        .maybeSingle();
-    final bpSnapshot = (profile?['blitz_points'] as num?)?.toInt() ?? 0;
-
-    await _client.from('blitz_participants').insert({
-      'lobby_id': lobbyId,
-      'user_id': hostId,
-      'bp_snapshot': bpSnapshot,
-    });
   }
 
   static String _generateJoinCode() {

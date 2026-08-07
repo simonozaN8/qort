@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -7,6 +9,7 @@ import '../../core/services/demo_flow_service.dart';
 import '../../core/services/points_award_service.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/utils/sport_icons.dart';
 import '../../core/widgets/qort_live_scaffold.dart';
 import '../../core/widgets/qort_section_header.dart';
 import '../profile/user_model.dart';
@@ -34,6 +37,10 @@ class _BlitzScreenState extends State<BlitzScreen> {
   List<String> _userSports = [];
   String _sportFilter = 'VISI';
 
+  RealtimeChannel? _lobbyChannel;
+  RealtimeChannel? _participantChannel;
+  Timer? _reloadDebounce;
+
   @override
   void initState() {
     super.initState();
@@ -41,6 +48,48 @@ class _BlitzScreenState extends State<BlitzScreen> {
     _loadUserSports();
     _loadLobbies();
     _loadMyLobbies();
+    _subscribeToChanges();
+  }
+
+  @override
+  void dispose() {
+    _reloadDebounce?.cancel();
+    _lobbyChannel?.unsubscribe();
+    _participantChannel?.unsubscribe();
+    super.dispose();
+  }
+
+  void _subscribeToChanges() {
+    final client = Supabase.instance.client;
+
+    _lobbyChannel = client
+        .channel('blitz_screen_lobbies')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'blitz_lobbies',
+          callback: (_) => _scheduleSilentReload(),
+        )
+        .subscribe();
+
+    _participantChannel = client
+        .channel('blitz_screen_participants')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'blitz_participants',
+          callback: (_) => _scheduleSilentReload(),
+        )
+        .subscribe();
+  }
+
+  void _scheduleSilentReload() {
+    _reloadDebounce?.cancel();
+    _reloadDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      _loadLobbies(showLoading: false);
+      _loadMyLobbies();
+    });
   }
 
   Future<void> _refreshAll() async {
@@ -114,9 +163,9 @@ class _BlitzScreenState extends State<BlitzScreen> {
         .toList();
   }
 
-  Future<void> _loadLobbies() async {
+  Future<void> _loadLobbies({bool showLoading = true}) async {
     if (!mounted) return;
-    setState(() => _loadingLobbies = true);
+    if (showLoading) setState(() => _loadingLobbies = true);
     try {
       final results = await Future.wait([
         BlitzService.loadActiveLobbies(),
@@ -258,12 +307,16 @@ class _BlitzScreenState extends State<BlitzScreen> {
       await _loadLobbies();
       await _loadMyLobbies();
       if (!mounted) return;
-      Navigator.push(
+      await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => LobbyScreen(lobbyId: lobby['id'].toString()),
         ),
       );
+      if (mounted) {
+        await _loadLobbies(showLoading: false);
+        await _loadMyLobbies();
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -278,132 +331,380 @@ class _BlitzScreenState extends State<BlitzScreen> {
   }
 
   Future<void> _joinLobbyByCard(Map<String, dynamic> lobby) async {
+    final currentCount = _participantCount(lobby);
+    final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
+    final isFull = maxTeams > 0 && currentCount >= maxTeams;
+
+    final name = lobby['name']?.toString();
     final sport = lobby['sport']?.toString() ?? '';
     final format = lobby['format']?.toString() ?? '';
+    final matchFormat = lobby['match_format']?.toString() ?? 'round_robin';
+    final city = lobby['city']?.toString();
+    final venue = lobby['venue']?.toString();
+    final notes = lobby['location_notes']?.toString();
+    final startDate = lobby['start_date']?.toString();
+    final endDate = lobby['end_date']?.toString();
+    final priceEur = (lobby['price_paid_eur'] as num?)?.toDouble() ?? 0;
     final host = lobby['host_profile'] as Map?;
-    final hostName = host?['nickname']?.toString() ?? 'Anonimas';
-    final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
-    final participantsCount = _participantCount(lobby);
+    final hostNickname = host?['nickname']?.toString() ?? 'Anonimas';
+    final hasCity = city != null && city.isNotEmpty;
+    final hasVenue = venue != null && venue.isNotEmpty;
+    final hasNotes = notes != null && notes.isNotEmpty;
 
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => Dialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text(
-          'PRISIJUNGTI?',
-          style: TextStyle(
-            color: _accent,
-            fontFamily: 'Anton',
-            letterSpacing: 1.2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      _accent.withValues(alpha: 0.3),
+                      _accent.withValues(alpha: 0.1),
+                    ],
+                  ),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(16),
+                    topRight: Radius.circular(16),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    SportIcons.icon(sport, size: 28, color: _accent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            (name != null && name.isNotEmpty)
+                                ? name
+                                : '$sport $format',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontFamily: 'Anton',
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '$sport · $format · ${_matchFormatLabel(matchFormat)}',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isFull)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.red),
+                        ),
+                        child: const Text(
+                          'PILNAS',
+                          style: TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      )
+                    else if (priceEur > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              LucideIcons.euro,
+                              color: Colors.orange,
+                              size: 12,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              priceEur.toStringAsFixed(0),
+                              style: const TextStyle(
+                                color: Colors.orange,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (startDate != null)
+                      _infoRow(
+                        LucideIcons.calendarClock,
+                        Colors.orange,
+                        _formatFullDateTime(startDate),
+                        endDate != null
+                            ? '→ ${_formatFullDateTime(endDate)}'
+                            : null,
+                      ),
+                    if (hasCity || hasVenue) ...[
+                      const SizedBox(height: 10),
+                      _infoRow(
+                        LucideIcons.mapPin,
+                        _accent,
+                        hasCity ? city : venue,
+                        hasCity && hasVenue ? venue : null,
+                      ),
+                    ],
+                    if (hasNotes) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Colors.orange.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              LucideIcons.stickyNote,
+                              color: Colors.orange,
+                              size: 14,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                notes,
+                                style: TextStyle(
+                                  color: Colors.orange.shade200,
+                                  fontSize: 12,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.user,
+                          color: Colors.white54,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'Host: $hostNickname',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Icon(
+                          LucideIcons.users,
+                          color: isFull ? Colors.red : Colors.white54,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '$currentCount/$maxTeams',
+                          style: TextStyle(
+                            color: isFull ? Colors.red : Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Row(
+                  children: [
+                    if (isFull)
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.info,
+                              color: Colors.red,
+                              size: 14,
+                            ),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Lobby pilnas - negalima prisijungti',
+                                style: TextStyle(
+                                  color: Colors.red,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(
+                        isFull ? 'Uždaryti' : 'Atšaukti',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ),
+                    if (!isFull) ...[
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        icon: const Icon(LucideIcons.logIn, size: 16),
+                        label: const Text('Prisijungti'),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _accent,
+                          foregroundColor: Colors.black,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _kv('Sportas', sport),
-            _kv('Formatas', format),
-            _kv('Hostas', hostName),
-            _kv('Vietos', '$participantsCount/$maxTeams'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              'Atšaukti',
-              style: TextStyle(color: Colors.white70),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _accent,
-              foregroundColor: Colors.black,
-            ),
-            child: const Text('Prisijungti'),
-          ),
-        ],
       ),
     );
 
-    if (confirm == true) {
-      try {
-        final joined = await BlitzService.joinOpenLobby(
-          lobby['id'].toString(),
+    if (confirm != true) return;
+
+    try {
+      final joined = await BlitzService.joinOpenLobby(
+        lobby['id'].toString(),
+      );
+
+      if (!mounted) return;
+
+      if (joined['newly_joined'] == true) {
+        await PointsAwardService.awardXpAction(
+          context: context,
+          actionCode: 'blitz_lobby_joined',
+          customMessage:
+              'Prisijungei prie ${joined['name'] ?? joined['sport']}',
         );
-
-        if (!mounted) return;
-
-        if (joined['newly_joined'] == true) {
-          await PointsAwardService.awardXpAction(
-            context: context,
-            actionCode: 'blitz_lobby_joined',
-            customMessage:
-                'Prisijungei prie ${joined['name'] ?? joined['sport']}',
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Jau esi: ${joined['name'] ?? joined['sport']}',
-              ),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
-
-        await _loadLobbies();
-        await _loadMyLobbies();
-        if (!mounted) return;
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) =>
-                LobbyScreen(lobbyId: joined['id'].toString()),
-          ),
-        );
-      } catch (e) {
-        if (!mounted) return;
+      } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Klaida: ${e.toString().replaceAll('Exception: ', '')}',
+              'Jau esi: ${joined['name'] ?? joined['sport']}',
             ),
-            backgroundColor: Colors.red,
+            backgroundColor: Colors.green,
           ),
         );
       }
+
+      await _loadLobbies();
+      await _loadMyLobbies();
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LobbyScreen(lobbyId: joined['id'].toString()),
+        ),
+      );
+      if (mounted) {
+        await _loadLobbies(showLoading: false);
+        await _loadMyLobbies();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Klaida: ${e.toString().replaceAll('Exception: ', '')}',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
-  Widget _kv(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 80,
-            child: Text(
-              label,
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
-            ),
+  Widget _infoRow(
+    IconData icon,
+    Color color,
+    String? primary,
+    String? secondary,
+  ) {
+    if (primary == null && secondary == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: color, size: 14),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (primary != null)
+                Text(
+                  primary,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              if (secondary != null)
+                Text(
+                  secondary,
+                  style: const TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+            ],
           ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
   int _participantCount(Map<String, dynamic> lobby) {
-    final participants = (lobby['blitz_participants'] as List?) ?? [];
-    if (participants.isEmpty) return 0;
-    final first = participants.first;
+    // Supabase embed: blitz_participants(count) → [{count: N}]
+    final raw = lobby['blitz_participants'] ?? lobby['participants'];
+    if (raw is! List || raw.isEmpty) return 0;
+    final first = raw.first;
     if (first is Map) {
       return (first['count'] as num?)?.toInt() ?? 0;
     }
@@ -570,12 +871,18 @@ class _BlitzScreenState extends State<BlitzScreen> {
     final joinCode = lobby['join_code']?.toString() ?? '';
 
     return InkWell(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => LobbyScreen(lobbyId: lobby['id'].toString()),
-        ),
-      ),
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => LobbyScreen(lobbyId: lobby['id'].toString()),
+          ),
+        );
+        if (mounted) {
+          await _loadLobbies(showLoading: false);
+          await _loadMyLobbies();
+        }
+      },
       borderRadius: BorderRadius.circular(12),
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
@@ -662,95 +969,336 @@ class _BlitzScreenState extends State<BlitzScreen> {
     Map<String, dynamic> lobby, {
     bool isUpcoming = false,
   }) {
+    final name = lobby['name']?.toString();
     final sport = lobby['sport']?.toString() ?? '';
     final format = lobby['format']?.toString() ?? '';
-    final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
-    final joinCode = lobby['join_code']?.toString() ?? '';
+    final city = lobby['city']?.toString();
+    final venue = lobby['venue']?.toString();
+    final notes = lobby['location_notes']?.toString();
+    final priceEur = (lobby['price_paid_eur'] as num?)?.toDouble() ?? 0;
+    final isFree = priceEur <= 0;
     final host = lobby['host_profile'] as Map?;
     final hostName = host?['nickname']?.toString() ?? 'Anonimas';
-    final hostPhoto = host?['photo_url']?.toString();
+    final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
+    final matchFormat = lobby['match_format']?.toString() ?? 'round_robin';
     final participantsCount = _participantCount(lobby);
-    final title = lobby['name']?.toString() ?? '$sport · $format';
+    final freeSlots = maxTeams - participantsCount;
+    final isFull = maxTeams > 0 && freeSlots <= 0;
+    final title = (name != null && name.isNotEmpty) ? name : '$sport $format';
     final startRaw = lobby['start_date']?.toString();
+    final hasCity = city != null && city.isNotEmpty;
+    final hasVenue = venue != null && venue.isNotEmpty;
+    final hasNotes = notes != null && notes.isNotEmpty;
+
+    final slotsColor = isFull
+        ? Colors.red
+        : (freeSlots < 2 ? Colors.orange : p.textSecondary);
 
     return InkWell(
       onTap: () => _joinLobbyByCard(lobby),
       borderRadius: BorderRadius.circular(12),
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isUpcoming
                 ? Colors.orange.withValues(alpha: 0.4)
-                : _accent.withValues(alpha: 0.3),
+                : _accent.withValues(alpha: 0.4),
           ),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
-              backgroundImage:
-                  hostPhoto != null ? NetworkImage(hostPhoto) : null,
-              backgroundColor: _accent.withValues(alpha: 0.3),
-              child: hostPhoto == null
-                  ? const Icon(LucideIcons.user, color: _accent, size: 18)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
                     title,
                     style: TextStyle(
                       color: p.textPrimary,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
+                      fontSize: 15,
                     ),
                   ),
-                  Text(
-                    '$hostName · $sport${lobby['city'] != null && lobby['city'].toString().isNotEmpty ? ' · ${lobby['city']}' : ''}',
+                ),
+                if (!isFree)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          LucideIcons.euro,
+                          color: Colors.orange,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          priceEur.toStringAsFixed(0),
+                          style: const TextStyle(
+                            color: Colors.orange,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                SportIcons.icon(
+                  sport,
+                  size: 14,
+                  color: _accent.withValues(alpha: 0.85),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '$sport · $format · ${_matchFormatLabel(matchFormat)}',
                     style: TextStyle(color: p.textSecondary, fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (isUpcoming && startRaw != null)
-                    Text(
-                      'Pradeda: ${_formatRelativeDate(startRaw)}',
-                      style: const TextStyle(
-                        color: Colors.orange,
-                        fontSize: 11,
-                      ),
+                ),
+              ],
+            ),
+            if (hasCity || hasVenue) ...[
+              const SizedBox(height: 4),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(LucideIcons.mapPin, color: _accent, size: 12),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (hasCity)
+                          Text(
+                            city,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        if (hasVenue)
+                          Text(
+                            venue,
+                            style: TextStyle(
+                              color: p.textSecondary.withValues(alpha: 0.8),
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
                     ),
-                  Text(
-                    '$participantsCount/$maxTeams'
-                    '${joinCode.isNotEmpty ? ' · Kodas: $joinCode' : ''}',
-                    style: const TextStyle(color: _accent, fontSize: 11),
                   ),
                 ],
               ),
+            ],
+            if (hasNotes) ...[
+              const SizedBox(height: 4),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    LucideIcons.stickyNote,
+                    color: Colors.orange.withValues(alpha: 0.7),
+                    size: 12,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      notes,
+                      style: TextStyle(
+                        color: Colors.orange.withValues(alpha: 0.9),
+                        fontSize: 11,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(LucideIcons.user, color: p.textSecondary, size: 12),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        hostName,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Icon(LucideIcons.users, color: slotsColor, size: 12),
+                    const SizedBox(width: 4),
+                    if (isFull)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: Colors.red.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: const Text(
+                          'PILNAS',
+                          style: TextStyle(
+                            color: Colors.red,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        '$participantsCount/$maxTeams'
+                        '${freeSlots < 2 ? " (paskutinės)" : ""}',
+                        style: TextStyle(
+                          color: slotsColor,
+                          fontSize: 11,
+                        ),
+                      ),
+                  ],
+                ),
+                if (startRaw != null) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(
+                        isUpcoming
+                            ? LucideIcons.calendarClock
+                            : LucideIcons.play,
+                        color: isUpcoming ? Colors.orange : Colors.green,
+                        size: 12,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          _formatDateRange(startRaw, lobby['end_date']),
+                          style: TextStyle(
+                            color:
+                                isUpcoming ? Colors.orange : Colors.green,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-            const Icon(LucideIcons.arrowRight, color: _accent, size: 18),
           ],
         ),
       ),
     );
   }
 
-  String _formatRelativeDate(String iso) {
-    final d = DateTime.parse(iso).toLocal();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(d.year, d.month, d.day);
-    final diffDays = day.difference(today).inDays;
-    final time =
-        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    if (diffDays == 0) return 'Šiandien $time';
-    if (diffDays == 1) return 'Rytoj';
-    if (diffDays == 2) return 'Poryt';
-    if (diffDays > 2) return 'Po $diffDays d.';
-    return '${d.day}.${d.month}';
+  String _matchFormatLabel(String format) {
+    switch (format) {
+      case 'round_robin':
+        return 'Round-Robin';
+      case 'single_elimination':
+        return 'Single Elim';
+      case 'groups_playoff':
+        return 'Grupės + Playoff';
+      default:
+        return format;
+    }
+  }
+
+  String _formatFullDateTime(dynamic iso) {
+    if (iso == null) return '';
+    final d = DateTime.parse(iso.toString()).toLocal();
+    const months = [
+      '',
+      'saus.',
+      'vas.',
+      'kov.',
+      'bal.',
+      'geg.',
+      'birž.',
+      'liep.',
+      'rugp.',
+      'rugs.',
+      'spal.',
+      'lapkr.',
+      'gruod.',
+    ];
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${months[d.month]} ${d.day} d. $hh:$mm';
+  }
+
+  String _formatDateRange(dynamic startIso, dynamic endIso) {
+    if (startIso == null) return '';
+
+    final start = DateTime.parse(startIso.toString()).toLocal();
+    final end = endIso != null
+        ? DateTime.parse(endIso.toString()).toLocal()
+        : null;
+
+    const months = [
+      '',
+      'saus.',
+      'vas.',
+      'kov.',
+      'bal.',
+      'geg.',
+      'birž.',
+      'liep.',
+      'rugp.',
+      'rugs.',
+      'spal.',
+      'lapkr.',
+      'gruod.',
+    ];
+
+    final startHH = start.hour.toString().padLeft(2, '0');
+    final startMM = start.minute.toString().padLeft(2, '0');
+
+    if (end == null) {
+      return '${months[start.month]} ${start.day} d. $startHH:$startMM';
+    }
+
+    if (start.year == end.year &&
+        start.month == end.month &&
+        start.day == end.day) {
+      final endHH = end.hour.toString().padLeft(2, '0');
+      final endMM = end.minute.toString().padLeft(2, '0');
+      return '${months[start.month]} ${start.day} d. · '
+          '$startHH:$startMM–$endHH:$endMM';
+    }
+
+    return '${months[start.month]} ${start.day} · $startHH:$startMM – '
+        '${months[end.month]} ${end.day}';
   }
 
   Widget _buildEmptyLobbies(dynamic p) {

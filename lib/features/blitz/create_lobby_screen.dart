@@ -41,6 +41,9 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
   int _slotsCount = 4; // bracket vietos (dalyviai arba komandos)
   int _durationDays = 1; // default: 1 diena
   DateTime _startDate = DateTime.now();
+  bool _hostParticipates = true;
+  int _groupCount = 2;
+  int _groupAdvanceCount = 2;
 
   @override
   void initState() {
@@ -153,6 +156,20 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
 
       // 2. Kurti lobby
       final teamSize = _getTeamSize();
+      final validGroupCounts = _validGroupCounts(_slotsCount);
+      final effectiveGroupCount = validGroupCounts.contains(_groupCount)
+          ? _groupCount
+          : (validGroupCounts.isNotEmpty ? validGroupCounts.first : 2);
+      final groupSizes =
+          _calculateGroupSizes(_slotsCount, effectiveGroupCount);
+      final perGroupMax =
+          groupSizes.isEmpty ? 2 : groupSizes.reduce((a, b) => a > b ? a : b);
+      final allowedAdvance =
+          [2, 3, 4].where((n) => n <= perGroupMax).toList();
+      final advanceCount = allowedAdvance.contains(_groupAdvanceCount)
+          ? _groupAdvanceCount
+          : (allowedAdvance.isNotEmpty ? allowedAdvance.first : 2);
+
       final lobby = await BlitzService.createLobby(
         sport: sport,
         format: _selectedFormatCode,
@@ -163,6 +180,11 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
         startDate: _startDate,
         visibility: _visibility,
         matchFormat: _matchFormat,
+        hostParticipates: _hostParticipates,
+        groupCount:
+            _matchFormat == 'groups_playoff' ? effectiveGroupCount : null,
+        groupAdvanceCount:
+            _matchFormat == 'groups_playoff' ? advanceCount : null,
         name: _lobbyName.isEmpty ? null : _lobbyName,
         teamSize: teamSize > 1 ? '${teamSize}v$teamSize' : '1v1',
         city: _city.isEmpty ? null : _city,
@@ -403,6 +425,12 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                       _sectionLabel('MAČŲ FORMATAS'),
                       const SizedBox(height: 10),
                       _buildMatchFormatSelector(p),
+                      if (_matchFormat == 'groups_playoff') ...[
+                        const SizedBox(height: 24),
+                        _sectionLabel('PLAYOFF SISTEMA'),
+                        const SizedBox(height: 10),
+                        _buildGroupAdvanceSelector(p),
+                      ],
                       const SizedBox(height: 24),
                       _sectionLabel('TRUKMĖ'),
                       const SizedBox(height: 10),
@@ -411,6 +439,10 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                       _sectionLabel('PRADŽIA'),
                       const SizedBox(height: 10),
                       _buildStartDateSelector(p),
+                      const SizedBox(height: 24),
+                      _sectionLabel('TAVO VAIDMUO'),
+                      const SizedBox(height: 10),
+                      _buildHostRoleSelector(p),
                       const SizedBox(height: 24),
                       _sectionLabel('VIETŲ SKAIČIUS'),
                       const SizedBox(height: 10),
@@ -546,18 +578,108 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
                     ),
                   );
                   if (picked != null) {
-                    setState(() => _startDate = picked);
+                    setState(() {
+                      _startDate = DateTime(
+                        picked.year,
+                        picked.month,
+                        picked.day,
+                        _startDate.hour,
+                        _startDate.minute,
+                      );
+                    });
                   }
                 } else if (offset == 0) {
-                  setState(() => _startDate = DateTime.now());
+                  setState(() {
+                    final n = DateTime.now();
+                    var candidate = DateTime(
+                      n.year,
+                      n.month,
+                      n.day,
+                      _startDate.hour,
+                      _startDate.minute,
+                    );
+                    if (candidate.isBefore(n)) candidate = n;
+                    _startDate = candidate;
+                  });
                 } else {
                   setState(() {
-                    _startDate = today.add(Duration(days: offset));
+                    final day = today.add(Duration(days: offset));
+                    _startDate = DateTime(
+                      day.year,
+                      day.month,
+                      day.day,
+                      _startDate.hour,
+                      _startDate.minute,
+                    );
                   });
                 }
               },
             );
           }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Icon(LucideIcons.clock, color: _accent, size: 14),
+            const SizedBox(width: 6),
+            Text(
+              'Pradžios valanda:',
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () async {
+                final picked = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay(
+                    hour: _startDate.hour,
+                    minute: _startDate.minute,
+                  ),
+                  builder: (context, child) => Theme(
+                    data: Theme.of(context).copyWith(
+                      colorScheme: const ColorScheme.dark(
+                        primary: _accent,
+                        onPrimary: Colors.black,
+                        surface: Color(0xFF1A1A1A),
+                        onSurface: Colors.white,
+                      ),
+                    ),
+                    child: child!,
+                  ),
+                );
+                if (picked != null) {
+                  setState(() {
+                    _startDate = DateTime(
+                      _startDate.year,
+                      _startDate.month,
+                      _startDate.day,
+                      picked.hour,
+                      picked.minute,
+                    );
+                  });
+                }
+              },
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _accent.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: _accent.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  '${_startDate.hour.toString().padLeft(2, '0')}:'
+                  '${_startDate.minute.toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                    color: _accent,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         Container(
@@ -570,9 +692,11 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
             children: [
               const Icon(LucideIcons.calendarClock, color: _accent, size: 16),
               const SizedBox(width: 8),
-              Text(
-                '${_formatLtDate(_startDate)} → ${_formatLtDate(endDate)}',
-                style: TextStyle(color: p.textSecondary, fontSize: 12),
+              Expanded(
+                child: Text(
+                  '${_formatLtDateTime(_startDate)} → ${_formatLtDateTime(endDate)}',
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
               ),
             ],
           ),
@@ -598,6 +722,12 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
       'gruodžio',
     ];
     return '${d.day} ${months[d.month]}';
+  }
+
+  String _formatLtDateTime(DateTime d) {
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${_formatLtDate(d)} $hh:$mm';
   }
 
   Widget _buildLocationSection(dynamic p) {
@@ -1096,6 +1226,227 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
           title: 'SINGLE ELIMINATION',
           subtitle: 'Bracket - pralaimėjęs iškrenta',
           icon: LucideIcons.trophy,
+        ),
+        const SizedBox(height: 8),
+        _matchFormatOption(
+          p,
+          value: 'groups_playoff',
+          title: 'GRUPĖS + PLAYOFF',
+          subtitle: '2 arba 4 grupės, tada atkrintamosios',
+          icon: LucideIcons.layoutGrid,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHostRoleSelector(dynamic p) {
+    return Column(
+      children: [
+        _hostRoleOption(
+          p,
+          value: true,
+          title: 'DALYVAUJU IR ORGANIZUOJU',
+          subtitle: 'Aš žaisiu kartu su kitais',
+          icon: LucideIcons.userPlus,
+        ),
+        const SizedBox(height: 8),
+        _hostRoleOption(
+          p,
+          value: false,
+          title: 'TIK ORGANIZUOJU',
+          subtitle: 'Teisėjas, tik prižiūriu (pvz. treneris, klubo savininkas)',
+          icon: LucideIcons.userCog,
+        ),
+      ],
+    );
+  }
+
+  Widget _hostRoleOption(
+    dynamic p, {
+    required bool value,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final selected = _hostParticipates == value;
+    return InkWell(
+      onTap: () => setState(() => _hostParticipates = value),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected
+              ? _accent.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? _accent : p.border,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: selected ? _accent : p.textSecondary,
+              size: 22,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: selected ? _accent : p.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<int> _validGroupCounts(int slotsCount) {
+    final valid = <int>[];
+    for (final gc in [2, 3, 4]) {
+      if ((slotsCount / gc).floor() >= 2) valid.add(gc);
+    }
+    return valid;
+  }
+
+  /// Tolygus dalinimas: likutis eina į pirmas grupes (didesnės pirmos).
+  List<int> _calculateGroupSizes(int totalCount, int groupCount) {
+    if (groupCount <= 0) return [];
+    final baseSize = totalCount ~/ groupCount;
+    final remainder = totalCount % groupCount;
+    return List.generate(
+      groupCount,
+      (i) => i < remainder ? baseSize + 1 : baseSize,
+    );
+  }
+
+  String _formatGroupSizes(List<int> sizes, bool isTeams) {
+    final unit = isTeams ? 'kom.' : 'daly.';
+    return sizes.map((s) => '$s $unit').join(' + ');
+  }
+
+  Widget _buildGroupAdvanceSelector(dynamic p) {
+    final teamSize = _getTeamSize();
+    final slotsCount = _slotsCount;
+    final validGroupCounts = _validGroupCounts(slotsCount);
+    final effectiveGroupCount = validGroupCounts.contains(_groupCount)
+        ? _groupCount
+        : (validGroupCounts.isNotEmpty ? validGroupCounts.first : 2);
+
+    final groupSizes = _calculateGroupSizes(slotsCount, effectiveGroupCount);
+    final perGroupMax =
+        groupSizes.isEmpty ? 2 : groupSizes.reduce((a, b) => a > b ? a : b);
+
+    final allowedAdvance =
+        [2, 3, 4].where((n) => n <= perGroupMax).toList();
+    final effectiveAdvance = allowedAdvance.contains(_groupAdvanceCount)
+        ? _groupAdvanceCount
+        : (allowedAdvance.isNotEmpty ? allowedAdvance.first : 2);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Grupių skaičius:',
+          style: TextStyle(color: p.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: validGroupCounts.map((n) {
+            final selected = effectiveGroupCount == n;
+            return ChoiceChip(
+              label: Text('$n ${n == 1 ? "grupė" : "grupės"}'),
+              selected: selected,
+              onSelected: (_) => setState(() {
+                _groupCount = n;
+                final maxSize = _calculateGroupSizes(slotsCount, n)
+                    .reduce((a, b) => a > b ? a : b);
+                if (_groupAdvanceCount > maxSize) {
+                  _groupAdvanceCount = maxSize < 2 ? maxSize : 2;
+                }
+              }),
+              selectedColor: _accent.withValues(alpha: 0.25),
+              backgroundColor: p.surface,
+              labelStyle: TextStyle(
+                color: selected ? _accent : p.textPrimary,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              ),
+              side: BorderSide(
+                color: selected ? _accent : p.border,
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: _accent.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              const Icon(LucideIcons.info, color: _accent, size: 14),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _formatGroupSizes(groupSizes, teamSize > 1),
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Kiek iš kiekvienos grupės pereis į playoff?',
+          style: TextStyle(color: p.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: allowedAdvance.map((n) {
+            final selected = effectiveAdvance == n;
+            final totalPlayoff = effectiveGroupCount * n;
+            return ChoiceChip(
+              label: Text('$n (playoff = $totalPlayoff)'),
+              selected: selected,
+              onSelected: (_) => setState(() => _groupAdvanceCount = n),
+              selectedColor: _accent.withValues(alpha: 0.25),
+              backgroundColor: p.surface,
+              labelStyle: TextStyle(
+                color: selected ? _accent : p.textPrimary,
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              ),
+              side: BorderSide(
+                color: selected ? _accent : p.border,
+              ),
+            );
+          }).toList(),
         ),
       ],
     );

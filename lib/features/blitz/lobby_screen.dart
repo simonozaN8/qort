@@ -267,6 +267,13 @@ class _LobbyScreenState extends State<LobbyScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeaderCard(lobby, status),
+            if (matches.isNotEmpty &&
+                matches.every(
+                  (m) => m['status']?.toString() == 'completed',
+                )) ...[
+              const SizedBox(height: 16),
+              _buildFinalSummary(matches),
+            ],
             if (_hasLocation(lobby)) ...[
               const SizedBox(height: 12),
               _buildLocationCard(lobby),
@@ -350,6 +357,19 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   ),
                 ),
               const SizedBox(height: 24),
+            ],
+            if (lobby['match_format']?.toString() == 'groups_playoff' &&
+                matches.any(
+                  (m) => ((m['round'] as num?)?.toInt() ?? -1) == 0,
+                )) ...[
+              _buildGroupStandings(matches),
+              const SizedBox(height: 20),
+            ],
+            if (matches.any(
+              (m) => ((m['round'] as num?)?.toInt() ?? -1) >= 1,
+            )) ...[
+              _buildBracketTree(matches),
+              const SizedBox(height: 20),
             ],
             if (matches.isNotEmpty) ...[
               _buildSection('MAČAI (${matches.length})'),
@@ -1438,15 +1458,896 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
+  Widget _buildFinalSummary(List<Map<String, dynamic>> matches) {
+    final allDone = matches.isNotEmpty &&
+        matches.every((m) => m['status']?.toString() == 'completed');
+    if (!allDone) return const SizedBox.shrink();
+
+    final myId = Supabase.instance.client.auth.currentUser?.id;
+    if (myId == null) return const SizedBox.shrink();
+
+    var wins = 0;
+    var losses = 0;
+    var byeCount = 0;
+
+    for (final m in matches) {
+      final details = (m['match_details'] as Map?) ?? {};
+      final isBye = details['is_bye'] == true;
+      final isTeamMatch = details['team1_id'] != null;
+
+      var iAmParticipant = false;
+      var iAmWinner = false;
+
+      if (isTeamMatch) {
+        final t1Players = _asStringList(details['team1_players']);
+        final t2Players = _asStringList(details['team2_players']);
+        iAmParticipant =
+            t1Players.contains(myId) || t2Players.contains(myId);
+
+        final winnerTeamId = details['winner_team_id']?.toString();
+        if (iAmParticipant && winnerTeamId != null) {
+          iAmWinner = (t1Players.contains(myId) &&
+                  winnerTeamId == details['team1_id']?.toString()) ||
+              (t2Players.contains(myId) &&
+                  winnerTeamId == details['team2_id']?.toString());
+        }
+      } else {
+        iAmParticipant = m['player1_id']?.toString() == myId ||
+            m['player2_id']?.toString() == myId;
+        iAmWinner = m['winner_id']?.toString() == myId;
+      }
+
+      if (!iAmParticipant) continue;
+      if (isBye) {
+        byeCount++;
+        wins++;
+        continue;
+      }
+      if (iAmWinner) {
+        wins++;
+      } else {
+        losses++;
+      }
+    }
+
+    final totalPlayed = wins + losses;
+    if (totalPlayed == 0 && byeCount == 0) return const SizedBox.shrink();
+
+    final actualWins = wins - byeCount;
+    final xpEarned = actualWins * 25 + losses * 10;
+    final bpEarned = actualWins * 50 + losses * 10;
+
+    int? finalPlace;
+    final matchFormat = _lobby?['match_format']?.toString();
+    if (matchFormat == 'single_elimination' ||
+        matchFormat == 'groups_playoff') {
+      final playoffMatches = matches.where((m) {
+        return ((m['round'] as num?)?.toInt() ?? -1) >= 1;
+      }).toList();
+
+      if (playoffMatches.isNotEmpty) {
+        final maxRound = playoffMatches
+            .map((m) => (m['round'] as num?)?.toInt() ?? 0)
+            .reduce((a, b) => a > b ? a : b);
+
+        Map<String, dynamic>? myLastMatch;
+        for (final m in playoffMatches) {
+          final details = (m['match_details'] as Map?) ?? {};
+          var isMyMatch = false;
+
+          if (details['team1_id'] != null) {
+            final t1p = _asStringList(details['team1_players']);
+            final t2p = _asStringList(details['team2_players']);
+            isMyMatch = t1p.contains(myId) || t2p.contains(myId);
+          } else {
+            isMyMatch = m['player1_id']?.toString() == myId ||
+                m['player2_id']?.toString() == myId;
+          }
+
+          if (!isMyMatch) continue;
+          final round = (m['round'] as num?)?.toInt() ?? 0;
+          final lastRound =
+              (myLastMatch?['round'] as num?)?.toInt() ?? -1;
+          if (myLastMatch == null || round > lastRound) {
+            myLastMatch = m;
+          }
+        }
+
+        if (myLastMatch != null) {
+          final myRound = (myLastMatch['round'] as num?)?.toInt() ?? 0;
+          final details = (myLastMatch['match_details'] as Map?) ?? {};
+          final isTeam = details['team1_id'] != null;
+
+          var iWonLast = false;
+          if (isTeam) {
+            final winnerTeam = details['winner_team_id']?.toString();
+            final t1p = _asStringList(details['team1_players']);
+            iWonLast = (t1p.contains(myId) &&
+                    winnerTeam == details['team1_id']?.toString()) ||
+                (!t1p.contains(myId) &&
+                    winnerTeam == details['team2_id']?.toString());
+          } else {
+            iWonLast = myLastMatch['winner_id']?.toString() == myId;
+          }
+
+          if (myRound == maxRound && iWonLast) {
+            finalPlace = 1;
+          } else if (myRound == maxRound && !iWonLast) {
+            finalPlace = 2;
+          } else if (myRound == maxRound - 1 && !iWonLast) {
+            finalPlace = 3;
+          }
+        }
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            _blitz.withValues(alpha: 0.2),
+            _blitz.withValues(alpha: 0.05),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _blitz.withValues(alpha: 0.5),
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(LucideIcons.trophy, color: _blitz, size: 20),
+              SizedBox(width: 8),
+              Text(
+                'LOBBY BAIGTAS',
+                style: TextStyle(
+                  color: _blitz,
+                  fontFamily: 'Anton',
+                  fontSize: 16,
+                  letterSpacing: 2,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Tavo rezultatai:',
+            style: TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 16),
+          if (finalPlace != null) ...[
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              decoration: BoxDecoration(
+                color: _placeColor(finalPlace).withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: _placeColor(finalPlace)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    finalPlace == 1
+                        ? LucideIcons.crown
+                        : LucideIcons.medal,
+                    color: _placeColor(finalPlace),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _placeName(finalPlace),
+                    style: TextStyle(
+                      color: _placeColor(finalPlace),
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'Anton',
+                      fontSize: 18,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _summaryStat('$actualWins', 'Laimėta', Colors.green),
+              _summaryStat('$losses', 'Pralaimėta', Colors.red),
+              if (byeCount > 0) _summaryStat('$byeCount', 'BYE', Colors.grey),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const Divider(color: Colors.white24, height: 1),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _rewardBadge(
+                '+$xpEarned',
+                'XP uždirbta',
+                const Color(0xFFEF9F27),
+                LucideIcons.star,
+              ),
+              _rewardBadge(
+                '+$bpEarned',
+                'BP uždirbta',
+                const Color(0xFFD946EF),
+                LucideIcons.zap,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<String> _asStringList(dynamic raw) {
+    if (raw is! List) return [];
+    return raw.map((e) => e.toString()).toList();
+  }
+
+  Color _placeColor(int place) {
+    switch (place) {
+      case 1:
+        return const Color(0xFFFFD700);
+      case 2:
+        return const Color(0xFFC0C0C0);
+      case 3:
+        return const Color(0xFFCD7F32);
+      default:
+        return Colors.white70;
+    }
+  }
+
+  String _placeName(int place) {
+    switch (place) {
+      case 1:
+        return 'ČEMPIONAS';
+      case 2:
+        return '2 vieta';
+      case 3:
+        return '3 vieta';
+      default:
+        return '$place vieta';
+    }
+  }
+
+  Widget _summaryStat(String value, String label, Color color) {
+    return Column(
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 32,
+            fontFamily: 'Anton',
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white70, fontSize: 11),
+        ),
+      ],
+    );
+  }
+
+  Widget _rewardBadge(
+    String value,
+    String label,
+    Color color,
+    IconData icon,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                  fontFamily: 'Anton',
+                ),
+              ),
+              Text(
+                label,
+                style: const TextStyle(color: Colors.white54, fontSize: 10),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupStandings(List<Map<String, dynamic>> matches) {
+    final groupMatches = matches.where((m) {
+      return ((m['round'] as num?)?.toInt() ?? -1) == 0;
+    }).toList();
+    if (groupMatches.isEmpty) return const SizedBox.shrink();
+
+    final groups = <int, List<Map<String, dynamic>>>{};
+    for (final m in groupMatches) {
+      final details = (m['match_details'] as Map?) ?? {};
+      final gNum = (details['group_num'] as num?)?.toInt() ?? 1;
+      groups.putIfAbsent(gNum, () => []).add(m);
+    }
+
+    final sortedGroupNums = groups.keys.toList()..sort();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(LucideIcons.listOrdered, color: _blitz, size: 16),
+            SizedBox(width: 8),
+            Text(
+              'GRUPIŲ LENTELĖS',
+              style: TextStyle(
+                color: _blitz,
+                fontFamily: 'Anton',
+                fontSize: 13,
+                letterSpacing: 1.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ...sortedGroupNums.map(
+          (gNum) => _buildSingleGroupTable(gNum, groups[gNum]!),
+        ),
+      ],
+    );
+  }
+
+  int _scoreAsInt(dynamic raw) {
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '') ?? 0;
+  }
+
+  Widget _buildSingleGroupTable(
+    int gNum,
+    List<Map<String, dynamic>> matches,
+  ) {
+    final stats = <String, Map<String, dynamic>>{};
+
+    for (final m in matches) {
+      final details = (m['match_details'] as Map?) ?? {};
+      final t1Id = details['team1_id']?.toString();
+      final t2Id = details['team2_id']?.toString();
+      final isTeam = t1Id != null;
+
+      late final String? e1;
+      late final String? e2;
+      late final String e1Name;
+      late final String e2Name;
+
+      if (isTeam) {
+        e1 = t1Id;
+        e2 = t2Id;
+        e1Name = details['team1_name']?.toString() ?? '?';
+        e2Name = details['team2_name']?.toString() ?? '?';
+      } else {
+        e1 = m['player1_id']?.toString();
+        e2 = m['player2_id']?.toString();
+        e1Name =
+            (m['player1'] as Map?)?['nickname']?.toString() ?? '?';
+        e2Name =
+            (m['player2'] as Map?)?['nickname']?.toString() ?? '?';
+      }
+
+      if (e1 == null || e2 == null) continue;
+
+      stats.putIfAbsent(e1, () => {
+            'name': e1Name,
+            'wins': 0,
+            'losses': 0,
+            'sets_won': 0,
+            'sets_lost': 0,
+          });
+      stats.putIfAbsent(e2, () => {
+            'name': e2Name,
+            'wins': 0,
+            'losses': 0,
+            'sets_won': 0,
+            'sets_lost': 0,
+          });
+
+      if (m['status']?.toString() != 'completed') continue;
+
+      final s1 = _scoreAsInt(m['score_p1']);
+      final s2 = _scoreAsInt(m['score_p2']);
+
+      final String? winnerEntity = isTeam
+          ? details['winner_team_id']?.toString()
+          : m['winner_id']?.toString();
+
+      stats[e1]!['sets_won'] = (stats[e1]!['sets_won'] as int) + s1;
+      stats[e1]!['sets_lost'] = (stats[e1]!['sets_lost'] as int) + s2;
+      stats[e2]!['sets_won'] = (stats[e2]!['sets_won'] as int) + s2;
+      stats[e2]!['sets_lost'] = (stats[e2]!['sets_lost'] as int) + s1;
+
+      if (winnerEntity == e1) {
+        stats[e1]!['wins'] = (stats[e1]!['wins'] as int) + 1;
+        stats[e2]!['losses'] = (stats[e2]!['losses'] as int) + 1;
+      } else if (winnerEntity == e2) {
+        stats[e2]!['wins'] = (stats[e2]!['wins'] as int) + 1;
+        stats[e1]!['losses'] = (stats[e1]!['losses'] as int) + 1;
+      }
+    }
+
+    final ranked = stats.entries.toList()
+      ..sort((a, b) {
+        final aw = a.value['wins'] as int;
+        final bw = b.value['wins'] as int;
+        if (aw != bw) return bw.compareTo(aw);
+        final aDiff =
+            (a.value['sets_won'] as int) - (a.value['sets_lost'] as int);
+        final bDiff =
+            (b.value['sets_won'] as int) - (b.value['sets_lost'] as int);
+        return bDiff.compareTo(aDiff);
+      });
+
+    final advanceCount =
+        (_lobby?['group_advance_count'] as num?)?.toInt() ?? 2;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.blue.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'GRUPĖ $gNum',
+              style: const TextStyle(
+                color: Colors.blue,
+                fontWeight: FontWeight.bold,
+                fontSize: 11,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  child: Text(
+                    '#',
+                    style: TextStyle(color: Colors.white54, fontSize: 10),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'Vardas',
+                    style: TextStyle(color: Colors.white54, fontSize: 10),
+                  ),
+                ),
+                SizedBox(
+                  width: 30,
+                  child: Text(
+                    'W',
+                    style: TextStyle(color: Colors.green, fontSize: 10),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                SizedBox(
+                  width: 30,
+                  child: Text(
+                    'L',
+                    style: TextStyle(color: Colors.red, fontSize: 10),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                SizedBox(
+                  width: 50,
+                  child: Text(
+                    'Setai',
+                    style: TextStyle(color: Colors.white54, fontSize: 10),
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(color: Colors.white12, height: 1),
+          ...ranked.asMap().entries.map((entry) {
+            final pos = entry.key + 1;
+            final e = entry.value;
+            final wins = e.value['wins'] as int;
+            final losses = e.value['losses'] as int;
+            final setsWon = e.value['sets_won'] as int;
+            final setsLost = e.value['sets_lost'] as int;
+            final advances = pos <= advanceCount;
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: advances
+                      ? Colors.green.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      child: Text(
+                        '$pos',
+                        style: TextStyle(
+                          color: advances ? Colors.green : Colors.white70,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        e.value['name'] as String,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 30,
+                      child: Text(
+                        '$wins',
+                        style: const TextStyle(
+                          color: Colors.green,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 30,
+                      child: Text(
+                        '$losses',
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontSize: 12,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 50,
+                      child: Text(
+                        '$setsWon:$setsLost',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                        textAlign: TextAlign.right,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBracketTree(List<Map<String, dynamic>> matches) {
+    final playoffMatches = matches.where((m) {
+      final r = (m['round'] as num?)?.toInt() ?? -1;
+      return r >= 1;
+    }).toList();
+
+    if (playoffMatches.isEmpty) return const SizedBox.shrink();
+
+    final rounds = <int, List<Map<String, dynamic>>>{};
+    for (final m in playoffMatches) {
+      final r = (m['round'] as num?)?.toInt() ?? 1;
+      rounds.putIfAbsent(r, () => []).add(m);
+    }
+
+    final sortedRounds = rounds.keys.toList()..sort();
+    final maxRound = sortedRounds.last;
+
+    for (final r in sortedRounds) {
+      rounds[r]!.sort((a, b) {
+        final an = (a['match_num'] as num?)?.toInt() ?? 0;
+        final bn = (b['match_num'] as num?)?.toInt() ?? 0;
+        return an.compareTo(bn);
+      });
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _blitz.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _blitz.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.gitBranch, color: _blitz, size: 16),
+              SizedBox(width: 8),
+              Text(
+                'TURNYRINIS MEDIS',
+                style: TextStyle(
+                  color: _blitz,
+                  fontFamily: 'Anton',
+                  fontSize: 13,
+                  letterSpacing: 1.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: sortedRounds.map((round) {
+                final roundMatches = rounds[round]!;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _bracketRoundLabel(round, maxRound),
+                        style: const TextStyle(
+                          color: _blitz,
+                          fontFamily: 'Anton',
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...roundMatches.map(_buildBracketMatchNode),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBracketMatchNode(Map<String, dynamic> match) {
+    final details = (match['match_details'] as Map?) ?? {};
+    final isBye = details['is_bye'] == true;
+    final isCompleted = match['status']?.toString() == 'completed';
+    final winnerId = match['winner_id']?.toString();
+    final winnerTeamId = details['winner_team_id']?.toString();
+
+    final t1Name = details['team1_name']?.toString();
+    final t2Name = details['team2_name']?.toString();
+    final isTeam = t1Name != null || details['team1_id'] != null;
+
+    String p1Label = 'TBD';
+    String p2Label = 'TBD';
+
+    if (isTeam) {
+      p1Label = t1Name ?? 'TBD';
+      p2Label = t2Name ?? 'TBD';
+    } else {
+      p1Label = (match['player1'] as Map?)?['nickname']?.toString() ?? 'TBD';
+      p2Label = (match['player2'] as Map?)?['nickname']?.toString() ?? 'TBD';
+    }
+
+    final finalScore1 =
+        isCompleted && !isBye ? (match['score_p1']?.toString() ?? '') : '';
+    final finalScore2 =
+        isCompleted && !isBye ? (match['score_p2']?.toString() ?? '') : '';
+
+    final p1IsWinner = !isBye &&
+        isCompleted &&
+        (isTeam
+            ? winnerTeamId != null &&
+                winnerTeamId == details['team1_id']?.toString()
+            : winnerId != null &&
+                winnerId == match['player1_id']?.toString());
+    final p2IsWinner = !isBye &&
+        isCompleted &&
+        (isTeam
+            ? winnerTeamId != null &&
+                winnerTeamId == details['team2_id']?.toString()
+            : winnerId != null &&
+                winnerId == match['player2_id']?.toString());
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      width: 160,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: isBye
+            ? Colors.grey.withValues(alpha: 0.1)
+            : Colors.black.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: isCompleted
+              ? Colors.green.withValues(alpha: 0.4)
+              : _blitz.withValues(alpha: 0.3),
+        ),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p1Label,
+                  style: TextStyle(
+                    color: p1IsWinner ? Colors.green : Colors.white,
+                    fontWeight:
+                        p1IsWinner ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 11,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (finalScore1.isNotEmpty)
+                Text(
+                  finalScore1,
+                  style: TextStyle(
+                    color: p1IsWinner ? Colors.green : Colors.white70,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
+            ],
+          ),
+          const Divider(color: Colors.white24, height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  isBye ? 'BYE' : p2Label,
+                  style: TextStyle(
+                    color: p2IsWinner ? Colors.green : Colors.white,
+                    fontWeight:
+                        p2IsWinner ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 11,
+                    fontStyle: isBye ? FontStyle.italic : FontStyle.normal,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (finalScore2.isNotEmpty)
+                Text(
+                  finalScore2,
+                  style: TextStyle(
+                    color: p2IsWinner ? Colors.green : Colors.white70,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _bracketRoundLabel(int round, int maxRound) {
+    if (round == maxRound) return 'FINALAS';
+    if (round == maxRound - 1) return 'PUSFINALIS';
+    if (round == maxRound - 2) return 'KETVIRTFINALIS';
+    return 'RUNDA $round';
+  }
+
   List<Widget> _buildGroupedMatches(
     List<Map<String, dynamic>> matches,
     String? myId,
     bool isHost,
   ) {
+    final groupStageMatches = <Map<String, dynamic>>[];
+    final otherMatches = <Map<String, dynamic>>[];
+
+    for (final m in matches) {
+      final r = (m['round'] as num?)?.toInt();
+      final details = (m['match_details'] as Map?) ?? {};
+      if (r == 0 || details['is_group_stage'] == true) {
+        groupStageMatches.add(m);
+      } else {
+        otherMatches.add(m);
+      }
+    }
+
+    final widgets = <Widget>[];
+
+    if (groupStageMatches.isNotEmpty) {
+      final groups = <int, List<Map<String, dynamic>>>{};
+      for (final m in groupStageMatches) {
+        final details = (m['match_details'] as Map?) ?? {};
+        final gNum = (details['group_num'] as num?)?.toInt() ?? 1;
+        groups.putIfAbsent(gNum, () => []).add(m);
+      }
+
+      widgets.add(
+        const Padding(
+          padding: EdgeInsets.only(top: 8, bottom: 12),
+          child: Text(
+            'GRUPIŲ ETAPAS',
+            style: TextStyle(
+              color: _blitz,
+              fontFamily: 'Anton',
+              fontSize: 14,
+              letterSpacing: 1.5,
+            ),
+          ),
+        ),
+      );
+
+      final sortedGroups = groups.keys.toList()..sort();
+      for (final gNum in sortedGroups) {
+        final gMatches = List<Map<String, dynamic>>.from(groups[gNum]!)
+          ..sort((a, b) {
+            final an = (a['match_num'] as num?)?.toInt() ?? 0;
+            final bn = (b['match_num'] as num?)?.toInt() ?? 0;
+            return an.compareTo(bn);
+          });
+        widgets.add(_buildGroupHeader(gNum, gMatches.length));
+        widgets.add(const SizedBox(height: 6));
+        for (final m in gMatches) {
+          widgets.add(_buildMatchCard(m, myId, isHost));
+        }
+        widgets.add(const SizedBox(height: 12));
+      }
+    }
+
     final rounds = <int, List<Map<String, dynamic>>>{};
     final unrounded = <Map<String, dynamic>>[];
 
-    for (final m in matches) {
+    for (final m in otherMatches) {
       final r = (m['round'] as num?)?.toInt();
       if (r == null) {
         unrounded.add(m);
@@ -1455,9 +2356,6 @@ class _LobbyScreenState extends State<LobbyScreen> {
       }
     }
 
-    final widgets = <Widget>[];
-
-    // Round-robin / be rundos
     if (unrounded.isNotEmpty) {
       widgets.addAll(
         unrounded.map((m) => _buildMatchCard(m, myId, isHost)),
@@ -1466,6 +2364,26 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
     final sortedRounds = rounds.keys.toList()..sort();
     final maxRound = sortedRounds.isEmpty ? 0 : sortedRounds.last;
+    final isPlayoff = otherMatches.any(
+      (m) => ((m['match_details'] as Map?) ?? {})['is_playoff'] == true,
+    );
+
+    if (sortedRounds.isNotEmpty && (isPlayoff || groupStageMatches.isNotEmpty)) {
+      widgets.add(
+        const Padding(
+          padding: EdgeInsets.only(top: 12, bottom: 12),
+          child: Text(
+            'PLAYOFF',
+            style: TextStyle(
+              color: _blitz,
+              fontFamily: 'Anton',
+              fontSize: 14,
+              letterSpacing: 1.5,
+            ),
+          ),
+        ),
+      );
+    }
 
     for (final round in sortedRounds) {
       final roundMatches = List<Map<String, dynamic>>.from(rounds[round]!)
@@ -1488,6 +2406,43 @@ class _LobbyScreenState extends State<LobbyScreen> {
     }
 
     return widgets;
+  }
+
+  Widget _buildGroupHeader(int gNum, int matchCount) {
+    final countLabel =
+        matchCount == 1 ? '($matchCount mačas)' : '($matchCount mačai)';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.blue.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.users, color: Colors.blue, size: 14),
+          const SizedBox(width: 8),
+          Text(
+            'GRUPĖ $gNum',
+            style: const TextStyle(
+              color: Colors.blue,
+              fontFamily: 'Anton',
+              fontSize: 12,
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            countLabel,
+            style: TextStyle(
+              color: Colors.blue.withValues(alpha: 0.6),
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildRoundLabel(int round, int maxRound, int matchCount) {

@@ -7,6 +7,7 @@ import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../admin/create_tournament_screen.dart';
+import '../blitz/create_lobby_screen.dart';
 import '../profile/add_external_record_screen.dart';
 import '../profile/user_model.dart';
 import '../training/open_matches_screen.dart';
@@ -91,8 +92,27 @@ class QortQuickActions {
               _actionTile(
                 ctx,
                 palette: p,
+                icon: LucideIcons.zap,
+                color: QortModeColors.competition,
+                title: 'Blitz mačas',
+                subtitle:
+                    'Trumpalaikis turnyras (1–3 d.) su bracket\'u — greitas formatas',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CreateLobbyScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              _actionTile(
+                ctx,
+                palette: p,
                 icon: LucideIcons.megaphone,
-                color: QortModeColors.warning,
+                color: QortModeColors.competition,
                 title: 'Skelbti atvirą mačą',
                 subtitle:
                     'Ieškote partnerio ar varžovo — kiti QORT nariai matys skelbimą',
@@ -104,7 +124,7 @@ class QortQuickActions {
                         content: Text(
                           'Pirmiausia profilyje pridėkite bent vieną sporto šaką.',
                         ),
-                        backgroundColor: QortModeColors.warning,
+                        backgroundColor: QortModeColors.competition,
                       ),
                     );
                     return;
@@ -125,7 +145,7 @@ class QortQuickActions {
                 ctx,
                 palette: p,
                 icon: LucideIcons.trophy,
-                color: const Color(0xFFEAB308),
+                color: QortModeColors.competition,
                 title: 'Organizuoti renginį',
                 badge: 'MOKAMA',
                 subtitle:
@@ -326,7 +346,7 @@ class QortQuickActions {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              'Netrukus: greitas Blitz mačas ir treniruotės su treneriu',
+              'Netrukus: treniruotės su treneriu',
               textAlign: TextAlign.center,
               style: TextStyle(color: p.textSecondary, fontSize: 11),
             ),
