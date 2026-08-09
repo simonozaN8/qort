@@ -6,6 +6,7 @@ import '../../core/services/user_stats_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_design_system.dart';
 import 'h2h_screen.dart';
+import 'open_user_profile.dart';
 
 class InsightsScreen extends StatefulWidget {
   const InsightsScreen({super.key});
@@ -1182,6 +1183,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
             final losses = e.value['losses'] as int;
             final total = e.value['total'] as int;
             final matches = e.value['matches'] as List<UnifiedMatch>;
+            String? opponentId;
+            for (final m in matches) {
+              final id = m.opponentUserId;
+              if (id != null && id.isNotEmpty) {
+                opponentId = id;
+                break;
+              }
+            }
 
             return InkWell(
               onTap: () => Navigator.push(
@@ -1190,6 +1199,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   builder: (_) => H2HScreen(
                     opponentName: e.key,
                     matches: matches,
+                    opponentUserId: opponentId,
                   ),
                 ),
               ),
@@ -1253,7 +1263,25 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       'L $losses',
                       style: const TextStyle(color: Colors.red, fontSize: 12),
                     ),
-                    const SizedBox(width: 8),
+                    if (opponentId != null) ...[
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Profilis',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        icon: const Icon(
+                          LucideIcons.user,
+                          color: accent,
+                          size: 16,
+                        ),
+                        onPressed: () => openUserProfile(context, opponentId),
+                      ),
+                    ],
+                    const SizedBox(width: 4),
                     const Icon(
                       LucideIcons.chevronRight,
                       color: Colors.white38,

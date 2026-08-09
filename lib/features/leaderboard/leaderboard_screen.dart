@@ -7,7 +7,9 @@ import '../../core/theme/qort_colors.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/utils/sport_levels.dart';
+import '../../core/utils/display_names.dart';
 import '../profile/user_model.dart';
+import '../profile/open_user_profile.dart';
 import '../../core/utils/sport_icons.dart';
 
 // Speciali klasė, skirta saugiai laikyti išfiltruotus reitingo duomenis
@@ -260,16 +262,15 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         final rollingRp = storedRp ?? _calculateRollingRp(history);
         final globalRp = _calculateGlobalRp(rollingRp, level);
 
-        String name = profile['name']?.toString() ?? '';
-        String surname = profile['surname']?.toString() ?? '';
-        String nick = profile['nickname']?.toString() ?? 'Žaidėjas';
-        String fullName = "$name $surname".trim();
-        if (fullName.isEmpty) fullName = nick;
+        final shortName = DisplayNames.shortFromMap(
+          Map<String, dynamic>.from(profile as Map),
+          fallback: 'Žaidėjas',
+        );
 
         tempList.add(
           LeaderboardEntry(
             id: profile['id'].toString(),
-            name: fullName,
+            name: shortName,
             photoUrl: profile['photo_url']?.toString() ?? '',
             level: level,
             rollingRp: rollingRp,
@@ -800,7 +801,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ? "~${user.globalRp}"
         : "${user.rollingRp}";
 
-    return Container(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: isMe ? null : () => openUserProfile(context, user.id),
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
       decoration: BoxDecoration(
@@ -941,6 +947,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             ],
           ),
         ],
+      ),
+        ),
       ),
     );
   }

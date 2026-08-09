@@ -9,6 +9,7 @@ import '../../core/services/demo_flow_service.dart';
 import '../../core/services/points_award_service.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/utils/display_names.dart';
 import '../../core/utils/sport_icons.dart';
 import '../../core/widgets/qort_live_scaffold.dart';
 import '../../core/widgets/qort_section_header.dart';
@@ -346,7 +347,9 @@ class _BlitzScreenState extends State<BlitzScreen> {
     final endDate = lobby['end_date']?.toString();
     final priceEur = (lobby['price_paid_eur'] as num?)?.toDouble() ?? 0;
     final host = lobby['host_profile'] as Map?;
-    final hostNickname = host?['nickname']?.toString() ?? 'Anonimas';
+    final hostNickname = DisplayNames.shortFromMap(
+      host == null ? null : Map<String, dynamic>.from(host),
+    );
     final hasCity = city != null && city.isNotEmpty;
     final hasVenue = venue != null && venue.isNotEmpty;
     final hasNotes = notes != null && notes.isNotEmpty;
@@ -978,7 +981,9 @@ class _BlitzScreenState extends State<BlitzScreen> {
     final priceEur = (lobby['price_paid_eur'] as num?)?.toDouble() ?? 0;
     final isFree = priceEur <= 0;
     final host = lobby['host_profile'] as Map?;
-    final hostName = host?['nickname']?.toString() ?? 'Anonimas';
+    final hostName = DisplayNames.shortFromMap(
+      host == null ? null : Map<String, dynamic>.from(host),
+    );
     final maxTeams = (lobby['max_teams'] as num?)?.toInt() ?? 0;
     final matchFormat = lobby['match_format']?.toString() ?? 'round_robin';
     final participantsCount = _participantCount(lobby);

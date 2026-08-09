@@ -469,7 +469,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 15),
             Text(
-              widget.user.displayName,
+              widget.user.fullName,
               style: const TextStyle(
                 color: QortColors.textPrimary,
                 fontSize: 26,

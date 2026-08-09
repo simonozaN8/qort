@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/services/blitz_service.dart';
 import '../../core/services/points_award_service.dart';
+import '../../core/utils/display_names.dart';
+import '../profile/open_user_profile.dart';
 
 class LobbyScreen extends StatefulWidget {
   final String lobbyId;
@@ -895,72 +897,92 @@ class _LobbyScreenState extends State<LobbyScreen> {
     final user = (p['user'] as Map?) ?? {};
     final isHost = p['user_id']?.toString() == hostId?.toString();
     final isBot = user['is_test_bot'] == true;
+    final userId = p['user_id']?.toString() ?? user['id']?.toString();
+    final myId = Supabase.instance.client.auth.currentUser?.id;
+    final canOpenProfile =
+        !isBot && userId != null && userId.isNotEmpty && userId != myId;
 
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: canOpenProfile ? () => openUserProfile(context, userId) : null,
         borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundImage: user['photo_url'] != null
-                ? NetworkImage(user['photo_url'].toString())
-                : null,
-            backgroundColor: _blitz.withValues(alpha: 0.3),
-            child: user['photo_url'] == null
-                ? Icon(
-                    isBot ? LucideIcons.bot : LucideIcons.user,
-                    color: isBot ? Colors.orange : _blitz,
-                    size: 16,
-                  )
-                : null,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(8),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundImage: user['photo_url'] != null
+                    ? NetworkImage(user['photo_url'].toString())
+                    : null,
+                backgroundColor: _blitz.withValues(alpha: 0.3),
+                child: user['photo_url'] == null
+                    ? Icon(
+                        isBot ? LucideIcons.bot : LucideIcons.user,
+                        color: isBot ? Colors.orange : _blitz,
+                        size: 16,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Text(
-                        user['nickname']?.toString() ?? 'Anonimas',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            DisplayNames.shortFromMap(Map<String, dynamic>.from(user)),
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              decoration: canOpenProfile
+                                  ? TextDecoration.underline
+                                  : TextDecoration.none,
+                              decorationColor:
+                                  _blitz.withValues(alpha: 0.5),
+                            ),
+                          ),
                         ),
+                        if (isBot) _botBadge(),
+                      ],
+                    ),
+                    Text(
+                      'BP: ${user['blitz_points'] ?? 0}',
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 11,
                       ),
                     ),
-                    if (isBot) _botBadge(),
                   ],
                 ),
-                Text(
-                  'BP: ${user['blitz_points'] ?? 0}',
-                  style: const TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              if (isHost)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _blitz.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'HOST',
+                    style: TextStyle(
+                      color: _blitz,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
                 ),
-              ],
-            ),
+            ],
           ),
-          if (isHost)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: _blitz.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text(
-                'HOST',
-                style: TextStyle(
-                  color: _blitz,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 10,
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -1090,7 +1112,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         children: [
                           Flexible(
                             child: Text(
-                              user['nickname']?.toString() ?? 'Anonimas',
+                              DisplayNames.shortFromMap(Map<String, dynamic>.from(user)),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 13,
@@ -1186,7 +1208,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    user['nickname']?.toString() ?? 'Anonimas',
+                    DisplayNames.shortFromMap(Map<String, dynamic>.from(user)),
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -1855,10 +1877,14 @@ class _LobbyScreenState extends State<LobbyScreen> {
       } else {
         e1 = m['player1_id']?.toString();
         e2 = m['player2_id']?.toString();
-        e1Name =
-            (m['player1'] as Map?)?['nickname']?.toString() ?? '?';
-        e2Name =
-            (m['player2'] as Map?)?['nickname']?.toString() ?? '?';
+        e1Name = DisplayNames.shortFromMap(
+          (m['player1'] as Map?)?.cast<String, dynamic>(),
+          fallback: '?',
+        );
+        e2Name = DisplayNames.shortFromMap(
+          (m['player2'] as Map?)?.cast<String, dynamic>(),
+          fallback: '?',
+        );
       }
 
       if (e1 == null || e2 == null) continue;
@@ -2179,8 +2205,14 @@ class _LobbyScreenState extends State<LobbyScreen> {
       p1Label = t1Name ?? 'TBD';
       p2Label = t2Name ?? 'TBD';
     } else {
-      p1Label = (match['player1'] as Map?)?['nickname']?.toString() ?? 'TBD';
-      p2Label = (match['player2'] as Map?)?['nickname']?.toString() ?? 'TBD';
+      p1Label = DisplayNames.shortFromMap(
+        (match['player1'] as Map?)?.cast<String, dynamic>(),
+        fallback: 'TBD',
+      );
+      p2Label = DisplayNames.shortFromMap(
+        (match['player2'] as Map?)?.cast<String, dynamic>(),
+        fallback: 'TBD',
+      );
     }
 
     final finalScore1 =
@@ -2510,8 +2542,10 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
     if (isBye) {
       final byeName = details['team1_name']?.toString() ??
-          (match['player1'] as Map?)?['nickname']?.toString() ??
-          '—';
+          DisplayNames.shortFromMap(
+            (match['player1'] as Map?)?.cast<String, dynamic>(),
+            fallback: '—',
+          );
       return Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(12),
@@ -2566,10 +2600,14 @@ class _LobbyScreenState extends State<LobbyScreen> {
       p1Name = details['team1_name']?.toString() ?? 'Komanda 1';
       p2Name = details['team2_name']?.toString() ?? 'Komanda 2';
     } else {
-      p1Name =
-          (match['player1'] as Map?)?['nickname']?.toString() ?? '—';
-      p2Name =
-          (match['player2'] as Map?)?['nickname']?.toString() ?? '—';
+      p1Name = DisplayNames.shortFromMap(
+        (match['player1'] as Map?)?.cast<String, dynamic>(),
+        fallback: '—',
+      );
+      p2Name = DisplayNames.shortFromMap(
+        (match['player2'] as Map?)?.cast<String, dynamic>(),
+        fallback: '—',
+      );
     }
 
     final status = match['status']?.toString() ?? 'scheduled';

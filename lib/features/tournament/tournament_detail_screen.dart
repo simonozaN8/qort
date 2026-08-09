@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/utils/display_names.dart';
 import '../../core/widgets/qort_form_help.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -797,13 +798,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
           .select('nickname, name, surname, email')
           .eq('id', _currentUserId!)
           .single();
-      String displayName = profile['nickname']?.toString().trim() ?? '';
-      if (displayName.isEmpty) {
-        final full =
-            '${profile['name'] ?? ''} ${profile['surname'] ?? ''}'.trim();
-        displayName = full.isNotEmpty ? full : profile['email']?.toString() ?? '';
-      }
-      if (displayName.isEmpty) displayName = "Žaidėjas";
+      String displayName = DisplayNames.formatShort(
+        firstName: profile['name']?.toString(),
+        lastName: profile['surname']?.toString(),
+        nickname: profile['nickname']?.toString(),
+        fallback: profile['email']?.toString() ?? 'Žaidėjas',
+      );
 
       final err = await TournamentRegistrationService.registerIndividual(
         tournamentId: widget.tournament['id'].toString(),

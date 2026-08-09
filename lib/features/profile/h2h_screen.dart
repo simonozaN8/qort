@@ -1,24 +1,91 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/services/user_stats_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_design_system.dart';
+import 'open_user_profile.dart';
 
 /// Head-to-head istorija prieš konkretų varžovą.
-class H2HScreen extends StatelessWidget {
+class H2HScreen extends StatefulWidget {
   final String opponentName;
   final List<UnifiedMatch> matches;
+  final String? opponentUserId;
 
   const H2HScreen({
     super.key,
     required this.opponentName,
     required this.matches,
+    this.opponentUserId,
   });
 
   @override
+  State<H2HScreen> createState() => _H2HScreenState();
+}
+
+class _H2HScreenState extends State<H2HScreen> {
+  String? _profileId;
+  bool _resolving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _profileId = _resolveFromProps();
+    if (_profileId == null) {
+      _lookupByNickname();
+    }
+  }
+
+  String? _resolveFromProps() {
+    if (widget.opponentUserId != null && widget.opponentUserId!.isNotEmpty) {
+      return widget.opponentUserId;
+    }
+    for (final m in widget.matches) {
+      if (m.opponentUserId != null && m.opponentUserId!.isNotEmpty) {
+        return m.opponentUserId;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _lookupByNickname() async {
+    final nick = widget.opponentName.trim();
+    if (nick.isEmpty || nick == 'Nežinomas') return;
+    setState(() => _resolving = true);
+    try {
+      final row = await Supabase.instance.client
+          .from('profiles')
+          .select('id')
+          .eq('nickname', nick)
+          .maybeSingle();
+      if (!mounted) return;
+      final id = row?['id']?.toString();
+      if (id != null && id.isNotEmpty) {
+        setState(() => _profileId = id);
+      }
+    } catch (e) {
+      debugPrint('H2H nickname lookup failed: $e');
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  Future<void> _openProfile() async {
+    if (_profileId != null) {
+      await openUserProfile(context, _profileId);
+      return;
+    }
+    if (_resolving) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Nepavyko rasti šio varžovo profilio')),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final sortedMatches = List<UnifiedMatch>.from(matches)
+    final sortedMatches = List<UnifiedMatch>.from(widget.matches)
       ..sort((a, b) => b.completedAt.compareTo(a.completedAt));
 
     final wins = sortedMatches.where((m) => m.iWon && !m.isBye).length;
@@ -50,19 +117,68 @@ class H2HScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: QortColors.surface,
         elevation: 0,
-        title: Text(
-          'VS ${opponentName.toUpperCase()}',
-          style: const TextStyle(
-            fontFamily: 'Anton',
-            letterSpacing: 2,
-            fontSize: 16,
-            color: QortColors.textPrimary,
+        title: GestureDetector(
+          onTap: _profileId != null ? _openProfile : null,
+          behavior: HitTestBehavior.opaque,
+          child: Text(
+            'VS ${widget.opponentName.toUpperCase()}',
+            style: TextStyle(
+              fontFamily: 'Anton',
+              letterSpacing: 2,
+              fontSize: 16,
+              color: _profileId != null
+                  ? const Color(0xFFEF9F27)
+                  : QortColors.textPrimary,
+              decoration: _profileId != null
+                  ? TextDecoration.underline
+                  : TextDecoration.none,
+              decorationColor: const Color(0xFFEF9F27).withValues(alpha: 0.5),
+            ),
           ),
         ),
+        actions: [
+          if (_resolving)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              tooltip: _profileId != null
+                  ? 'Peržiūrėti profilį'
+                  : 'Profilis nerastas',
+              icon: Icon(
+                LucideIcons.user,
+                color: _profileId != null
+                    ? const Color(0xFFEF9F27)
+                    : Colors.white38,
+              ),
+              onPressed: _openProfile,
+            ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_profileId != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                onPressed: _openProfile,
+                icon: const Icon(LucideIcons.user, size: 16),
+                label: Text('Profilis: ${widget.opponentName}'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFEF9F27),
+                  side: BorderSide(
+                    color: const Color(0xFFEF9F27).withValues(alpha: 0.5),
+                  ),
+                ),
+              ),
+            ),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(

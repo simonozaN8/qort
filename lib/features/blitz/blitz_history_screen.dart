@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/services/blitz_service.dart';
+import '../../core/utils/display_names.dart';
 import 'lobby_screen.dart';
 
 /// Vartotojo Blitz istorija + bendra statistika.
@@ -38,7 +39,7 @@ class _BlitzHistoryScreenState extends State<BlitzHistoryScreen> {
       final asHost = await client
           .from('blitz_lobbies')
           .select(
-            '*, host:host_id(nickname), '
+            '*, host:host_id(nickname, name, surname), '
             'blitz_participants(count)',
           )
           .eq('host_id', widget.userId)
@@ -47,7 +48,7 @@ class _BlitzHistoryScreenState extends State<BlitzHistoryScreen> {
       final asParticipant = await client
           .from('blitz_participants')
           .select(
-            'lobby:lobby_id(*, host:host_id(nickname), '
+            'lobby:lobby_id(*, host:host_id(nickname, name, surname), '
             'blitz_participants(count))',
           )
           .eq('user_id', widget.userId);
@@ -231,7 +232,9 @@ class _BlitzHistoryScreenState extends State<BlitzHistoryScreen> {
     final isEnded = endDate != null &&
         (DateTime.tryParse(endDate)?.isBefore(DateTime.now()) ?? false);
     final host = lobby['host'] as Map?;
-    final hostName = host?['nickname']?.toString() ?? 'Anonimas';
+    final hostName = DisplayNames.shortFromMap(
+      host == null ? null : Map<String, dynamic>.from(host),
+    );
     final lobbyId = lobby['id']?.toString();
 
     return InkWell(

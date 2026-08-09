@@ -1,3 +1,5 @@
+import '../../core/utils/display_names.dart';
+
 enum AppMode { competition, training, blitz }
 
 class SportDetails {
@@ -110,8 +112,22 @@ class UserProfile {
     required this.isOnVacation,
   });
 
-  String get displayName =>
-      nickname.isNotEmpty ? nickname : (name.isNotEmpty ? name : "Žaidėjas");
+  String get shortName => DisplayNames.formatShort(
+        firstName: name,
+        lastName: surname,
+        nickname: nickname,
+        fallback: 'Žaidėjas',
+      );
+
+  String get fullName => DisplayNames.formatFull(
+        firstName: name,
+        lastName: surname,
+        nickname: nickname,
+        fallback: 'Žaidėjas',
+      );
+
+  /// Sąrašams / kortelėms — „Vardas P.“
+  String get displayName => shortName;
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     final parsedSports = _parseSportsList(json['my_sports']);

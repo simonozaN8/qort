@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../constants/query_limits.dart';
 import '../theme/qort_design_system.dart';
+import '../utils/display_names.dart';
 
 /// Unifikuota vartotojo statistika: turnyras / treniruotė / atviras / blitz.
 class UserStatsService {
@@ -37,8 +38,8 @@ class UserStatsService {
             id, status, winner_id, player1_id, player2_id, tournament_id,
             score_p1, score_p2, completed_at, created_at, match_date, match_details,
             tournament:tournament_id(id, name, sport, format),
-            p1:player1_id(id, nickname, name),
-            p2:player2_id(id, nickname, name)
+            p1:player1_id(id, nickname, name, surname),
+            p2:player2_id(id, nickname, name, surname)
           ''')
           .or('player1_id.eq.$userId,player2_id.eq.$userId')
           .eq('status', 'completed')
@@ -161,13 +162,13 @@ class UserStatsService {
     if (missingProfileIds.isNotEmpty) {
       final profiles = await _client
           .from('profiles')
-          .select('id, nickname, name')
+          .select('id, nickname, name, surname')
           .inFilter('id', missingProfileIds.toList());
       for (final p in (profiles as List)) {
         final map = Map<String, dynamic>.from(p as Map);
         final id = map['id']?.toString();
         if (id == null) continue;
-        nickById[id] = _displayName(map);
+        nickById[id] = DisplayNames.shortFromMap(map, fallback: 'Nežinomas');
       }
     }
 
@@ -323,6 +324,7 @@ class UserStatsService {
     }
 
     String? opponentName;
+    String? opponentUserId;
     String? myTeamName;
     if (isTeamMatch) {
       final t1Name = details['team1_name']?.toString();
@@ -336,10 +338,12 @@ class UserStatsService {
       final p1Id = m['player1_id']?.toString();
       final p2Id = m['player2_id']?.toString();
       if (p1Id == userId) {
+        opponentUserId = p2Id;
         opponentName = p2 != null
             ? _displayName(p2)
             : nickById[p2Id ?? ''] ?? 'Nežinomas';
       } else {
+        opponentUserId = p1Id;
         opponentName = p1 != null
             ? _displayName(p1)
             : nickById[p1Id ?? ''] ?? 'Nežinomas';
@@ -361,6 +365,7 @@ class UserStatsService {
       sport: (sport != null && sport.isNotEmpty) ? sport : null,
       tournamentName: tournament?['name']?.toString(),
       opponentName: opponentName ?? 'Nežinomas',
+      opponentUserId: opponentUserId,
       myTeamName: myTeamName,
       iWon: iWon,
       isBye: isBye,
@@ -493,11 +498,7 @@ class UserStatsService {
   }
 
   static String _displayName(Map<String, dynamic> profile) {
-    final nick = profile['nickname']?.toString();
-    if (nick != null && nick.isNotEmpty) return nick;
-    final name = profile['name']?.toString();
-    if (name != null && name.isNotEmpty) return name;
-    return 'Nežinomas';
+    return DisplayNames.shortFromMap(profile, fallback: 'Nežinomas');
   }
 
   static Map<String, dynamic> _jsonMap(dynamic raw) {
@@ -527,6 +528,8 @@ class UnifiedMatch {
   final String? sport;
   final String? tournamentName;
   final String opponentName;
+  /// 1v1 varžovo user id (jei žinomas). Team / external — null.
+  final String? opponentUserId;
   final String? myTeamName;
   final bool iWon;
   final bool isBye;
@@ -539,6 +542,7 @@ class UnifiedMatch {
     this.sport,
     this.tournamentName,
     required this.opponentName,
+    this.opponentUserId,
     this.myTeamName,
     required this.iWon,
     required this.isBye,

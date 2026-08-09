@@ -18,7 +18,7 @@ class BlitzService {
     var query = _client
         .from('blitz_lobbies')
         .select(
-          '*, host_profile:profiles!host_id(nickname, photo_url), '
+          '*, host_profile:profiles!host_id(nickname, name, surname, photo_url), '
           'blitz_participants(count)',
         )
         .lte('start_date', now)
@@ -44,7 +44,7 @@ class BlitzService {
     var query = _client
         .from('blitz_lobbies')
         .select(
-          '*, host_profile:profiles!host_id(nickname, photo_url), '
+          '*, host_profile:profiles!host_id(nickname, name, surname, photo_url), '
           'blitz_participants(count)',
         )
         .gt('start_date', now)
@@ -67,7 +67,7 @@ class BlitzService {
     if (userId == null) return [];
 
     const lobbySelect =
-        '*, host_profile:profiles!host_id(nickname, photo_url), '
+        '*, host_profile:profiles!host_id(nickname, name, surname, photo_url), '
         'blitz_participants(count)';
 
     final hosted = await _client
@@ -400,7 +400,7 @@ class BlitzService {
   static Future<Map<String, dynamic>> loadLobbyDetail(String lobbyId) async {
     final lobby = await _client
         .from('blitz_lobbies')
-        .select('*, host:host_id(id, nickname, photo_url, blitz_points)')
+        .select('*, host:host_id(id, nickname, name, surname, photo_url, blitz_points)')
         .eq('id', lobbyId)
         .maybeSingle();
 
@@ -413,7 +413,7 @@ class BlitzService {
     final participants = await _client
         .from('blitz_participants')
         .select(
-          '*, user:user_id(id, nickname, photo_url, blitz_points, is_test_bot)',
+          '*, user:user_id(id, nickname, name, surname, photo_url, blitz_points, is_test_bot)',
         )
         .eq('lobby_id', lobbyId)
         .order('created_at');
@@ -427,8 +427,8 @@ class BlitzService {
     final matches = await _client
         .from('matches')
         .select(
-          '*, player1:player1_id(nickname, photo_url), '
-          'player2:player2_id(nickname, photo_url)',
+          '*, player1:player1_id(nickname, name, surname, photo_url), '
+          'player2:player2_id(nickname, name, surname, photo_url)',
         )
         .filter('match_details->>lobby_id', 'eq', lobbyId)
         .order('created_at');

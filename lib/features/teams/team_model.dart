@@ -1,3 +1,5 @@
+import '../../core/utils/display_names.dart';
+
 /// Komandos modelis
 class Team {
   final String id;
@@ -119,11 +121,20 @@ class TeamMember {
 
   bool get isCreator => role == 'creator';
 
-  /// Display vardas - slapyvardis arba vardas+pavardė
-  String get displayName {
-    if (nickname.isNotEmpty) return nickname;
-    return "$name $surname".trim();
-  }
+  /// Display vardas sąrašams — „Vardas P.“
+  String get displayName => DisplayNames.formatShort(
+        firstName: name,
+        lastName: surname,
+        nickname: nickname,
+        fallback: 'Žaidėjas',
+      );
+
+  String get fullName => DisplayNames.formatFull(
+        firstName: name,
+        lastName: surname,
+        nickname: nickname,
+        fallback: 'Žaidėjas',
+      );
 }
 
 /// Kvietimo modelis
