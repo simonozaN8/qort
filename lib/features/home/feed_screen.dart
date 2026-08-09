@@ -181,7 +181,7 @@ class _FeedScreenState extends State<FeedScreen> {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const MyResultsScreen(initialTab: 2),
+            builder: (_) => const MyResultsScreen(initialMode: 'external'),
           ),
         );
         break;

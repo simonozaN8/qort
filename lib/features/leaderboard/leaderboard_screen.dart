@@ -50,14 +50,30 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   String _selectedScope = "GLOBALUS"; // "GLOBALUS" arba "MANO LYGIS"
   String _selectedSport = "Tenisas";
   int _selectedLevel = 1;
+  int? _myLevelForCurrentSport;
+  bool _userManuallyChangedLevel = false;
 
   List<String> _sportsList = ["Tenisas"];
   Map<String, SportCatalogEntry> _catalogBySport = {};
 
+  final ScrollController _scrollController = ScrollController();
+  String? _currentUserId;
+  int? _myPosition;
+
+  static const _meAccent = Color(0xFFEF9F27);
+  static const _approxRowHeight = 72.0;
+
   @override
   void initState() {
     super.initState();
+    _currentUserId = Supabase.instance.client.auth.currentUser?.id;
     _loadSportsThenLeaderboard();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSportsThenLeaderboard() async {
@@ -104,11 +120,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       }
 
       if (mounted) {
-        setState(() {
-          _sportRows = response;
-          _processAndSortUsers();
-          _isLoading = false;
-        });
+        _sportRows = response;
+        _isLoading = false;
+        _processAndSortUsers(autoScroll: true);
       }
     } catch (e) {
       debugPrint("Klaida kraunant reitingus: $e");
@@ -173,7 +187,59 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     return (localRp * (maxRp / 3000.0)).round();
   }
 
-  void _processAndSortUsers() {
+  void _updateMyPosition({bool autoScroll = false}) {
+    if (_currentUserId == null) {
+      _myPosition = null;
+      return;
+    }
+    final idx = _rankedUsers.indexWhere((e) => e.id == _currentUserId);
+    _myPosition = idx >= 0 ? idx : null;
+    if (autoScroll && _myPosition != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToMe();
+      });
+    }
+  }
+
+  void _scrollToMe() {
+    if (_myPosition == null || _myPosition! < 0) return;
+    if (!_scrollController.hasClients) return;
+
+    final offset = (_myPosition! * _approxRowHeight) - 200;
+    _scrollController.animateTo(
+      offset.clamp(0.0, _scrollController.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// Randa vartotojo lygį pagal pasirinktą sportą ir auto-parenka MANO LYGIS.
+  void _syncMyLevelForCurrentSport() {
+    _myLevelForCurrentSport = null;
+    if (_currentUserId == null) return;
+
+    for (final row in _sportRows) {
+      final rowUserId = row['user_id']?.toString();
+      if (rowUserId != _currentUserId) continue;
+
+      final rowSport = row['sport']?.toString() ?? '';
+      if (rowSport.toLowerCase() != _selectedSport.toLowerCase()) continue;
+
+      final level = int.tryParse(row['level']?.toString() ?? '') ??
+          (row['level'] as num?)?.toInt();
+      if (level == null || level < 1 || level > 5) continue;
+
+      _myLevelForCurrentSport = level;
+      if (_selectedScope == 'MANO LYGIS' && !_userManuallyChangedLevel) {
+        _selectedLevel = level;
+      }
+      return;
+    }
+  }
+
+  void _processAndSortUsers({bool autoScroll = false}) {
+    _syncMyLevelForCurrentSport();
+
     List<LeaderboardEntry> tempList = [];
 
     for (var row in _sportRows) {
@@ -189,6 +255,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             ? row['rp_history'] as List
             : <dynamic>[];
 
+        // Prefer official_rp (same source as Profile EINAMASIS)
         final storedRp = (row['official_rp'] as num?)?.toInt();
         final rollingRp = storedRp ?? _calculateRollingRp(history);
         final globalRp = _calculateGlobalRp(rollingRp, level);
@@ -226,6 +293,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
 
     setState(() {
       _rankedUsers = tempList;
+      _updateMyPosition(autoScroll: autoScroll);
     });
   }
 
@@ -250,6 +318,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           icon: const Icon(LucideIcons.arrowLeft, color: QortColors.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          if (_myPosition != null && _myPosition! >= 0)
+            IconButton(
+              icon: const Icon(LucideIcons.mapPin, color: _meAccent),
+              onPressed: _scrollToMe,
+              tooltip: 'Rasti mane',
+            ),
+        ],
       ),
       body: Column(
         children: [
@@ -264,8 +340,27 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             ),
             child: Row(
               children: [
-                _buildScopeToggle("GLOBALUS"),
-                _buildScopeToggle("MANO LYGIS"),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(child: _buildScopeToggle("GLOBALUS")),
+                      if (_selectedScope == "GLOBALUS")
+                        InkWell(
+                          onTap: _showGlobalRpInfoDialog,
+                          borderRadius: BorderRadius.circular(12),
+                          child: const Padding(
+                            padding: EdgeInsets.only(right: 6),
+                            child: Icon(
+                              LucideIcons.info,
+                              color: Colors.white54,
+                              size: 14,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(child: _buildScopeToggle("MANO LYGIS")),
               ],
             ),
           ),
@@ -285,8 +380,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                   onTap: () {
                     setState(() {
                       _selectedSport = sport;
-                      _processAndSortUsers();
+                      _userManuallyChangedLevel = false;
                     });
+                    _processAndSortUsers(autoScroll: true);
                   },
                   child: Container(
                     margin: const EdgeInsets.only(right: 10),
@@ -335,40 +431,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
-                itemCount: 5, // 5 Lygiai
+                itemCount: 5,
                 itemBuilder: (context, index) {
-                  int lvl = index + 1;
-                  bool isSel = _selectedLevel == lvl;
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _selectedLevel = lvl;
-                        _processAndSortUsers();
-                      });
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 10),
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSel
-                            ? const Color(0xFFEAB308)
-                            : QortColors.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isSel ? Colors.transparent : QortColors.border,
-                        ),
-                      ),
-                      child: Text(
-                        SportLevels.nameFor(_catalogBySport[_selectedSport], lvl),
-                        style: TextStyle(
-                          color: isSel ? Colors.black : Colors.grey,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  );
+                  return _buildLevelChip(index + 1);
                 },
               ),
             ),
@@ -376,19 +441,31 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           // INFO TEKSTAS
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-            child: Row(
-              children: [
-                const Icon(LucideIcons.info, color: Colors.grey, size: 14),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    _selectedScope == "GLOBALUS"
-                        ? "Rodomi konvertuoti taškai lyginant su aukščiausiu PRO lygiu."
-                        : "Rodomi jūsų lygio varžovai su tikraisiais RP taškais.",
-                    style: const TextStyle(color: Colors.grey, fontSize: 11),
+            child: InkWell(
+              onTap: _selectedScope == "GLOBALUS"
+                  ? _showGlobalRpInfoDialog
+                  : null,
+              borderRadius: BorderRadius.circular(6),
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.info,
+                    color: _selectedScope == "GLOBALUS"
+                        ? const Color(0xFFEF9F27)
+                        : Colors.grey,
+                    size: 14,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      _selectedScope == "GLOBALUS"
+                          ? "Rodomi konvertuoti taškai · bakstelėk (i) detaliau"
+                          : "Rodomi jūsų lygio varžovai su tikraisiais RP taškais.",
+                      style: const TextStyle(color: Colors.grey, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const Divider(color: QortColors.border),
@@ -411,6 +488,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                     backgroundColor: QortColors.surface,
                     onRefresh: _fetchLeaderboard,
                     child: ListView.builder(
+                      controller: _scrollController,
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.only(top: 10, bottom: 40),
                       itemCount: _rankedUsers.length,
@@ -427,44 +505,295 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
 
   Widget _buildScopeToggle(String title) {
     bool isSelected = _selectedScope == title;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedScope = title;
-            _processAndSortUsers();
-          });
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFF3B82F6) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            title,
-            style: TextStyle(
-              color: isSelected ? Colors.white : QortColors.textPrimary,
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
-            ),
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _selectedScope = title;
+          if (title == 'MANO LYGIS') {
+            _userManuallyChangedLevel = false;
+            if (_myLevelForCurrentSport != null) {
+              _selectedLevel = _myLevelForCurrentSport!;
+            }
+          }
+        });
+        _processAndSortUsers(autoScroll: true);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF3B82F6) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          title,
+          style: TextStyle(
+            color: isSelected ? Colors.white : QortColors.textPrimary,
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
           ),
         ),
       ),
     );
   }
 
+  Widget _buildLevelChip(int level) {
+    final isMyLevel = level == _myLevelForCurrentSport;
+    final isSelected = level == _selectedLevel;
+    final levelName =
+        SportLevels.nameFor(_catalogBySport[_selectedSport], level);
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: InkWell(
+        onTap: () {
+          setState(() {
+            _selectedLevel = level;
+            _userManuallyChangedLevel = true;
+          });
+          _processAndSortUsers(autoScroll: true);
+        },
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isSelected
+                ? _meAccent.withValues(alpha: 0.3)
+                : QortColors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected
+                  ? _meAccent
+                  : (isMyLevel
+                      ? _meAccent.withValues(alpha: 0.5)
+                      : QortColors.border),
+              width: isSelected || isMyLevel ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                levelName,
+                style: TextStyle(
+                  color: isSelected ? _meAccent : Colors.grey,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+              if (isMyLevel) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  LucideIcons.user,
+                  color: isSelected
+                      ? _meAccent
+                      : _meAccent.withValues(alpha: 0.7),
+                  size: 11,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showGlobalRpInfoDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    LucideIcons.info,
+                    color: Color(0xFFEF9F27),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'KAS YRA GLOBAL RP?',
+                    style: TextStyle(
+                      color: Color(0xFFEF9F27),
+                      fontFamily: 'Anton',
+                      fontSize: 14,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(
+                      LucideIcons.x,
+                      color: Colors.white54,
+                      size: 18,
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'GLOBAL RP leidžia palyginti visų lygių žaidėjus vienoje lentelėje. '
+                'Aukštesnio lygio žaidėjai turi didesnį svertą — jų RP vertingesnis.',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'FORMULĖ',
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontFamily: 'Anton',
+                  fontSize: 11,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'Global RP = tavo RP × (level_max / 3000)',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'LYGIO SVORIAI',
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontFamily: 'Anton',
+                  fontSize: 11,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ..._buildWeightRows(),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF9F27).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: const Color(0xFFEF9F27).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      LucideIcons.lightbulb,
+                      color: Color(0xFFEF9F27),
+                      size: 14,
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Kelti lygį = daugiau svarba globaliame reitinge!',
+                        style: TextStyle(
+                          color: Color(0xFFEF9F27),
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildWeightRows() {
+    const weights = [
+      {'level': 1, 'weight': 0.33},
+      {'level': 2, 'weight': 0.50},
+      {'level': 3, 'weight': 0.67},
+      {'level': 4, 'weight': 0.83},
+      {'level': 5, 'weight': 1.00},
+    ];
+
+    return weights.map((w) {
+      final level = w['level'] as int;
+      final weight = w['weight'] as double;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF9F27).withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                'L$level',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFFEF9F27),
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              'svoris ${weight.toStringAsFixed(2)}x',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            const Spacer(),
+            Text(
+              '1000 RP → ${(1000 * weight).round()}',
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 11,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ],
+        ),
+      );
+    }).toList();
+  }
+
   Widget _buildUserRow(LeaderboardEntry user, int rank) {
+    final isMe = user.id == _currentUserId;
+
     Color rankColor;
-    if (rank == 1) {
+    if (isMe) {
+      rankColor = _meAccent;
+    } else if (rank == 1) {
       rankColor = const Color(0xFFFFD700); // Gold
-    } else if (rank == 2)
+    } else if (rank == 2) {
       rankColor = const Color(0xFFC0C0C0); // Silver
-    else if (rank == 3)
+    } else if (rank == 3) {
       rankColor = const Color(0xFFCD7F32); // Bronze
-    else
+    } else {
       rankColor = Colors.grey.shade700;
+    }
 
     // Pasirenkame, kurį skaičių rodyti
     String displayedScore = _selectedScope == "GLOBALUS"
@@ -475,12 +804,19 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
       decoration: BoxDecoration(
-        color: rank <= 3
-            ? rankColor.withOpacity(0.05)
-            : QortColors.surface,
+        color: isMe
+            ? _meAccent.withValues(alpha: 0.15)
+            : (rank <= 3
+                ? rankColor.withValues(alpha: 0.05)
+                : QortColors.surface),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: rank <= 3 ? rankColor.withOpacity(0.3) : QortColors.border,
+          color: isMe
+              ? _meAccent
+              : (rank <= 3
+                  ? rankColor.withValues(alpha: 0.3)
+                  : QortColors.border),
+          width: isMe ? 2 : 1,
         ),
       ),
       child: Row(
@@ -492,14 +828,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               "#$rank",
               style: GoogleFonts.bebasNeue(
                 color: rankColor,
-                fontSize: rank <= 3 ? 24 : 18,
+                fontSize: rank <= 3 || isMe ? 24 : 18,
               ),
               textAlign: TextAlign.center,
             ),
           ),
           const SizedBox(width: 10),
 
-          // NUOTRAUKA (Saugus Fallback, jei StatusAvatar lūžta)
+          // NUOTRAUKA
           CircleAvatar(
             radius: 20,
             backgroundColor: QortColors.background,
@@ -520,15 +856,45 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  user.name,
-                  style: TextStyle(
-                    color: QortColors.textPrimary,
-                    fontWeight: rank <= 3 ? FontWeight.bold : FontWeight.normal,
-                    fontSize: 15,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        user.name,
+                        style: TextStyle(
+                          color: QortColors.textPrimary,
+                          fontWeight: isMe || rank <= 3
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                          fontSize: 15,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (isMe) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _meAccent,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'TU',
+                          style: TextStyle(
+                            color: Colors.black,
+                            fontSize: 8,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Container(
@@ -537,7 +903,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.orangeAccent.withOpacity(0.2),
+                    color: Colors.orangeAccent.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -563,7 +929,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               Text(
                 displayedScore,
                 style: GoogleFonts.bebasNeue(
-                  color: Colors.white,
+                  color: isMe ? _meAccent : Colors.white,
                   fontSize: 22,
                   letterSpacing: 1,
                 ),

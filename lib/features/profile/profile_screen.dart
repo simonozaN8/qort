@@ -3,8 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:intl/intl.dart';
-import 'dart:math';
 
 import '../../core/constants/app_shell_layout.dart';
 import '../../core/theme/qort_colors.dart';
@@ -14,7 +12,6 @@ import '../../core/theme/qort_theme.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/services/user_profile_loader.dart';
-import '../../core/services/blitz_service.dart';
 import '../../core/utils/sport_levels.dart';
 import '../../core/utils/sport_icons.dart';
 import 'user_model.dart';
@@ -23,8 +20,10 @@ import 'settings_screen.dart';
 import 'status_avatar.dart';
 import 'my_results_screen.dart';
 import 'insights_screen.dart';
+import 'points_chart_screen.dart';
 import '../teams/my_teams_screen.dart';
 import 'my_tournaments_screen.dart';
+import '../blitz/blitz_history_screen.dart';
 import '../admin/admin_dashboard_screen.dart';
 import '../admin/partner_codes_screen.dart';
 import '../leaderboard/leaderboard_screen.dart';
@@ -262,29 +261,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return SportLevels.maxRpForLevel(_entryForSport(sportName), level);
   }
 
-  int _calculateRollingRp(SportDetails sport) {
-    if (sport.rpHistory.isEmpty) return sport.rp;
-
-    int activeRpDelta = 0;
-    DateTime oneYearAgo = DateTime.now().subtract(const Duration(days: 365));
-    int previousRp = 1000;
-
-    for (var entry in sport.rpHistory) {
-      int entryRp = int.tryParse(entry['rp']?.toString() ?? '') ?? previousRp;
-      DateTime entryDate =
-          DateTime.tryParse(entry['date']?.toString() ?? '') ?? DateTime.now();
-      int delta = entryRp - previousRp;
-
-      if (entryDate.isAfter(oneYearAgo)) {
-        activeRpDelta += delta;
-      }
-      previousRp = entryRp;
-    }
-
-    int finalRp = 1000 + activeRpDelta;
-    return finalRp < 0 ? 0 : finalRp;
-  }
-
   int _calculateGlobalRp(int localRp, int level, String sportName) {
     int maxRp = _getLevelMaxRp(sportName, level);
     return (localRp * (maxRp / 3000.0)).round();
@@ -295,17 +271,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = context.qortPalette;
     final sport = _currentSport;
 
-    List<Map<String, dynamic>> history = sport?.rpHistory ?? [];
-    if (history.isEmpty && sport != null) {
-      history = [
-        {'rp': (sport.rp * 0.8).toInt(), 'event': 'Sistemos kalibracija'},
-        {'rp': sport.rp, 'event': 'Dabartinis reitingas'},
-      ];
-    }
-
-    int rollingRp = sport != null ? _calculateRollingRp(sport) : 0;
-    int globalRp = sport != null
-        ? _calculateGlobalRp(rollingRp, sport.level, sport.name)
+    // EINAMASIS = official_rp (SportDetails.rp) — tas pats šaltinis kaip Leaderboard
+    final int officialRp = sport?.rp ?? 0;
+    final int globalRp = sport != null
+        ? _calculateGlobalRp(officialRp, sport.level, sport.name)
         : 0;
 
     return Scaffold(
@@ -420,101 +389,75 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 30),
 
-            // --- 3 MŪSŲ NAUJOS KORTELĖS ---
+            // --- 4 TAŠKŲ KORTELĖS ---
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
                   Expanded(
                     child: _buildPointsCard(
-                      "EINAMASIS",
-                      rollingRp.toString(),
-                      "365 Dienų",
+                      'EINAMASIS',
+                      officialRp.toString(),
+                      'Official',
                       const Color(0xFFEAB308),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PointsChartScreen(
+                            userId: widget.user.id,
+                            type: 'rp_current',
+                            sport: sport?.name,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: _buildPointsCard(
-                      "GLOBALUS",
-                      "~$globalRp",
-                      "Ekvivalentas",
+                      'GLOBALUS',
+                      '~$globalRp',
+                      'Ekviv.',
                       const Color(0xFF3B82F6),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: _buildPointsCard(
-                      "XP",
+                      'XP',
                       widget.user.xp.toString(),
-                      "Aktyvumas",
+                      'Aktyv.',
+                      const Color(0xFFEF9F27),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PointsChartScreen(
+                            userId: widget.user.id,
+                            type: 'xp',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _buildPointsCard(
+                      'BP',
+                      widget.user.blitzPoints.toString(),
+                      'Blitz',
                       const Color(0xFFD946EF),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PointsChartScreen(
+                            userId: widget.user.id,
+                            type: 'bp',
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: FutureBuilder<Map<String, dynamic>>(
-                future: BlitzService.getUserBlitzStats(widget.user.id),
-                builder: (context, snapshot) {
-                  if (!snapshot.hasData) return const SizedBox.shrink();
-                  final stats = snapshot.data!;
-                  const blitz = Color(0xFFD946EF);
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: blitz.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: blitz.withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(LucideIcons.zap, color: blitz, size: 16),
-                            SizedBox(width: 8),
-                            Text(
-                              'BLITZ STATISTIKA',
-                              style: TextStyle(
-                                color: blitz,
-                                fontWeight: FontWeight.bold,
-                                fontFamily: 'Anton',
-                                letterSpacing: 1.5,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            _blitzStatBadge(
-                              '${stats['organized']}',
-                              'Organizuota',
-                              Colors.orange,
-                            ),
-                            _blitzStatBadge(
-                              '${stats['matches_won']}',
-                              'Laimėta',
-                              Colors.green,
-                            ),
-                            _blitzStatBadge(
-                              '${stats['matches_lost']}',
-                              'Pralaimėta',
-                              Colors.red,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
               ),
             ),
 
@@ -667,72 +610,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         const SizedBox(height: 20),
                       ],
                       _buildProfileZoneSection(context),
-                      const SizedBox(height: 20),
-                      const Divider(color: QortColors.border),
-                      const SizedBox(height: 20),
-                      Row(
-                        children: [
-                          const Icon(
-                            LucideIcons.trendingUp,
-                            color: Color(0xFF3B82F6),
-                            size: 16,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            "RP PROGRESO ISTORIJA",
-                            style: GoogleFonts.oswald(
-                              color: QortColors.textSecondary,
-                              fontSize: 12,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 120,
-                        width: double.infinity,
-                        child: CustomPaint(
-                          painter: _LineChartPainter(
-                            data: history
-                                .map(
-                                  (e) =>
-                                      (double.tryParse(
-                                        e['rp']?.toString() ?? '1000',
-                                      ) ??
-                                      1000.0),
-                                )
-                                .toList(),
-                          ),
-                        ),
-                      ),
-
-                      // --- TURNYRŲ ISTORIJA (IŠKART PO GRAFIKU) ---
-                      if (history.length > 1) ...[
-                        const SizedBox(height: 30),
-                        const Divider(color: QortColors.border),
-                        const SizedBox(height: 15),
-                        Row(
-                          children: [
-                            const Icon(
-                              LucideIcons.history,
-                              color: Colors.orangeAccent,
-                              size: 16,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              "TURNYRŲ REZULTATAI",
-                              style: GoogleFonts.oswald(
-                                color: QortColors.textSecondary,
-                                fontSize: 12,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 15),
-                        ..._buildHistoryList(history),
-                      ],
                     ],
                   ),
                 ),
@@ -749,163 +626,72 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   // KORTELĖS
-  Widget _blitzStatBadge(String value, String label, Color color) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.bold,
-              fontSize: 24,
-              fontFamily: 'Anton',
-            ),
-          ),
-          Text(
-            label,
-            style: const TextStyle(
-              color: QortColors.textSecondary,
-              fontSize: 10,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildPointsCard(
     String title,
     String value,
     String subtitle,
-    Color color,
-  ) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 20),
-      decoration: BoxDecoration(
-        color: QortColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: QortColors.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Text(
-            title,
-            style: TextStyle(
-              color: color,
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: const TextStyle(
-              color: QortColors.textPrimary,
-              fontSize: 32,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: const TextStyle(color: QortColors.textSecondary, fontSize: 11),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // TURNYRŲ SĄRAŠAS (Saugus)
-  List<Widget> _buildHistoryList(List<dynamic> history) {
-    List<Widget> widgets = [];
-    for (int i = history.length - 1; i >= 0; i--) {
-      var entry = history[i];
-      if (entry == null) continue;
-
-      int previousRp = 1000;
-      if (i > 0 && history[i - 1] != null) {
-        previousRp =
-            int.tryParse(history[i - 1]['rp']?.toString() ?? '1000') ?? 1000;
-      }
-
-      int currentRp =
-          int.tryParse(entry['rp']?.toString() ?? '1000') ?? previousRp;
-      int delta = currentRp - previousRp;
-      DateTime date =
-          DateTime.tryParse(entry['date']?.toString() ?? '') ?? DateTime.now();
-
-      widgets.add(
-        Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(12),
+    Color color, {
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
           decoration: BoxDecoration(
             color: QortColors.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: QortColors.border),
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
-          child: Row(
+          child: Column(
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: delta >= 0
-                      ? Colors.green.withOpacity(0.1)
-                      : Colors.red.withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  delta >= 0
-                      ? LucideIcons.trendingUp
-                      : LucideIcons.trendingDown,
-                  color: delta >= 0 ? Colors.greenAccent : Colors.redAccent,
-                  size: 16,
-                ),
-              ),
-              const SizedBox(width: 15),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry['event']?.toString() ?? "Turnyras",
-                      style: const TextStyle(
-                        color: QortColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      DateFormat('yyyy-MM-dd').format(date),
-                      style: const TextStyle(color: QortColors.textSecondary, fontSize: 11),
-                    ),
-                  ],
-                ),
-              ),
               Text(
-                delta >= 0 ? "+$delta RP" : "$delta RP",
+                title,
                 style: TextStyle(
-                  color: delta >= 0 ? Colors.greenAccent : Colors.redAccent,
+                  color: color,
+                  fontSize: 9,
                   fontWeight: FontWeight.bold,
-                  fontSize: 14,
+                  letterSpacing: 0.6,
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                value,
+                style: TextStyle(
+                  color: QortColors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  fontFamily: 'Anton',
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: QortColors.textSecondary,
+                  fontSize: 9,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
         ),
-      );
-    }
-    return widgets;
+      ),
+    );
   }
 
   Widget _buildSuperAdminSection(BuildContext context) {
@@ -1022,6 +808,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           child: Column(
             children: [
+              _profileZoneRow(
+                context,
+                icon: LucideIcons.zap,
+                iconColor: const Color(0xFFD946EF),
+                title: 'Mano Blitz',
+                subtitle: 'Istorija, statistika, laimėjimai',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        BlitzHistoryScreen(userId: widget.user.id),
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: QortColors.border, indent: 44),
               _profileZoneRow(
                 context,
                 icon: LucideIcons.layoutGrid,
@@ -1160,79 +961,4 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
-}
-
-// ORIGINALUS TAVO GRAFIKAS
-class _LineChartPainter extends CustomPainter {
-  final List<double> data;
-  _LineChartPainter({required this.data});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (data.isEmpty) return;
-
-    final paintLine = Paint()
-      ..color = const Color(0xFF3B82F6)
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final paintDot = Paint()
-      ..color = QortColors.primary
-      ..style = PaintingStyle.fill;
-    final paintDotRing = Paint()
-      ..color = QortColors.surface
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-
-    final double maxVal = data.reduce(max) * 1.05;
-    final double minVal = data.reduce(min) * 0.95;
-    final double range = maxVal - minVal == 0 ? 1 : maxVal - minVal;
-    final double stepX = size.width / (data.length > 1 ? data.length - 1 : 1);
-
-    final Path path = Path();
-    List<Offset> points = [];
-
-    for (int i = 0; i < data.length; i++) {
-      final double x = i * stepX;
-      final double y = size.height - ((data[i] - minVal) / range) * size.height;
-      points.add(Offset(x, y));
-
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        final double prevX = points[i - 1].dx;
-        final double prevY = points[i - 1].dy;
-        path.cubicTo(
-          prevX + (x - prevX) / 2,
-          prevY,
-          prevX + (x - prevX) / 2,
-          y,
-          x,
-          y,
-        );
-      }
-    }
-
-    final Path gradientPath = Path.from(path)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    final Paint paintGradient = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [const Color(0xFF3B82F6).withOpacity(0.2), Colors.transparent],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    canvas.drawPath(gradientPath, paintGradient);
-    canvas.drawPath(path, paintLine);
-
-    for (var point in points) {
-      canvas.drawCircle(point, 5, paintDot);
-      canvas.drawCircle(point, 5, paintDotRing);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
