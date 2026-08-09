@@ -369,149 +369,79 @@ class UserStatsService {
     );
   }
 
-  /// XP istorija — rekonstruota iš esamų lentelių (kol nėra xp_events).
+  /// XP istorija iš `points_ledger` (vienas šaltinis tiesos).
   static Future<List<Map<String, dynamic>>> getXpHistory(String userId) async {
-    final events = <Map<String, dynamic>>[];
-
-    final profile = await _client
-        .from('profiles')
-        .select('created_at, xp, total_xp')
-        .eq('id', userId)
-        .maybeSingle();
-
-    if (profile != null && profile['created_at'] != null) {
-      events.add({
-        'date': profile['created_at'].toString(),
-        'amount': 1000,
-        'action': 'welcome_bonus',
-        'label': 'Sveikas atvykęs!',
-      });
-    }
-
-    final createdLobbies = await _client
-        .from('blitz_lobbies')
-        .select('id, name, created_at')
-        .eq('host_id', userId)
-        .order('created_at');
-
-    for (final l in (createdLobbies as List)) {
-      final map = Map<String, dynamic>.from(l as Map);
-      events.add({
-        'date': map['created_at']?.toString() ?? '',
-        'amount': 15,
-        'action': 'blitz_lobby_created',
-        'label': 'Sukurta lobby: ${map['name'] ?? 'Blitz'}',
-      });
-    }
-
-    final joinedLobbies = await _client
-        .from('blitz_participants')
-        .select('lobby:lobby_id(id, name, host_id, created_at)')
-        .eq('user_id', userId);
-
-    for (final p in (joinedLobbies as List)) {
-      final map = Map<String, dynamic>.from(p as Map);
-      final lobby = map['lobby'] is Map
-          ? Map<String, dynamic>.from(map['lobby'] as Map)
-          : null;
-      if (lobby != null && lobby['host_id']?.toString() != userId) {
-        events.add({
-          'date': lobby['created_at']?.toString() ?? '',
-          'amount': 10,
-          'action': 'blitz_lobby_joined',
-          'label': 'Prisijungei prie: ${lobby['name'] ?? 'Blitz'}',
-        });
-      }
-    }
-
-    final tournamentRegs = await _client
-        .from('tournament_participants')
-        .select('created_at, tournament:tournament_id(name)')
-        .eq('user_id', userId);
-
-    for (final r in (tournamentRegs as List)) {
-      final map = Map<String, dynamic>.from(r as Map);
-      final t = map['tournament'] is Map
-          ? Map<String, dynamic>.from(map['tournament'] as Map)
-          : null;
-      events.add({
-        'date': map['created_at']?.toString() ?? '',
-        'amount': 25,
-        'action': 'tournament_registered',
-        'label': 'Užregistruotas: ${t?['name'] ?? 'Turnyras'}',
-      });
-    }
-
-    final matches = await getAllUserMatches(userId);
-    for (final m in matches) {
-      if (m.isBye || m.mode == 'external') continue;
-      events.add({
-        'date': m.completedAt.toIso8601String(),
-        'amount': m.iWon ? 25 : 10,
-        'action': m.iWon ? '${m.mode}_match_won' : '${m.mode}_match_lost',
-        'label': m.iWon
-            ? 'Laimėjai ${_modeLabel(m.mode)}: ${m.opponentName}'
-            : 'Pralaimėjai ${_modeLabel(m.mode)}: ${m.opponentName}',
-      });
-    }
-
-    events.removeWhere((e) => (e['date'] as String?)?.isEmpty != false);
-    events.sort(
-      (a, b) => (a['date'] as String).compareTo(b['date'] as String),
-    );
-
-    var cumulative = 0;
-    for (final e in events) {
-      cumulative += (e['amount'] as int?) ?? 0;
-      e['cumulative'] = cumulative;
-    }
-
-    return events;
+    return _ledgerHistory(userId, 'xp');
   }
 
-  static String _modeLabel(String mode) {
-    switch (mode) {
-      case 'blitz':
-        return 'Blitz';
-      case 'tournament':
-        return 'turnyre';
-      case 'training':
-        return 'treniruotę';
-      case 'external':
-        return 'išorinį';
-      default:
-        return 'mačą';
-    }
-  }
-
-  /// BP istorija — Blitz mačai (50 laim / 10 pral).
+  /// BP istorija iš `points_ledger`.
   static Future<List<Map<String, dynamic>>> getBpHistory(String userId) async {
-    final events = <Map<String, dynamic>>[];
-    final matches = await getAllUserMatches(userId);
+    return _ledgerHistory(userId, 'bp');
+  }
 
-    for (final m in matches.where((m) => m.mode == 'blitz')) {
-      if (m.isBye) continue;
+  static Future<List<Map<String, dynamic>>> _ledgerHistory(
+    String userId,
+    String pointType,
+  ) async {
+    final result = await _client
+        .from('points_ledger')
+        .select(
+          'amount, balance_after, action_code, label, created_at',
+        )
+        .eq('user_id', userId)
+        .eq('point_type', pointType)
+        .order('created_at', ascending: true);
+
+    final events = <Map<String, dynamic>>[];
+    var cumulative = 0;
+
+    for (final r in (result as List)) {
+      final map = Map<String, dynamic>.from(r as Map);
+      final amount = (map['amount'] as num?)?.toInt() ?? 0;
+      cumulative += amount;
+      final action = map['action_code']?.toString() ?? '';
+      final balanceAfter = (map['balance_after'] as num?)?.toInt();
       events.add({
-        'date': m.completedAt.toIso8601String(),
-        'amount': m.iWon ? 50 : 10,
-        'action': m.iWon ? 'blitz_won' : 'blitz_lost',
-        'label': m.iWon
-            ? 'Laimėjai vs ${m.opponentName}'
-            : 'Pralaimėjai vs ${m.opponentName}',
+        'date': map['created_at']?.toString() ?? '',
+        'amount': amount,
+        'action': action,
+        'label': map['label']?.toString().isNotEmpty == true
+            ? map['label'].toString()
+            : _ledgerLabel(action),
+        'cumulative': balanceAfter ?? cumulative,
       });
     }
 
-    events.sort(
-      (a, b) => (a['date'] as String).compareTo(b['date'] as String),
-    );
-
-    var cumulative = 0;
-    for (final e in events) {
-      cumulative += (e['amount'] as int?) ?? 0;
-      e['cumulative'] = cumulative;
-    }
-
     return events;
+  }
+
+  static String _ledgerLabel(String action) {
+    switch (action) {
+      case 'welcome_bonus':
+        return 'Sveikas atvykęs!';
+      case 'blitz_lobby_created':
+        return 'Sukurta Blitz lobby';
+      case 'blitz_lobby_joined':
+        return 'Prisijungei prie Blitz';
+      case 'tournament_registered':
+        return 'Užregistruotas turnyre';
+      case 'match_won':
+        return 'Laimėjai mačą';
+      case 'match_lost':
+        return 'Pralaimėjai mačą';
+      case 'blitz_match_won':
+        return 'Laimėjai Blitz mačą';
+      case 'blitz_match_lost':
+        return 'Pralaimėjai Blitz mačą';
+      case 'blitz_bp_won':
+        return 'Blitz laimėjimas';
+      case 'blitz_bp_lost':
+        return 'Blitz pralaimėjimas';
+      case 'balance_reconciliation':
+        return 'Balanso sinchronizacija';
+      default:
+        return action.isEmpty ? 'Taškų pakeitimas' : action;
+    }
   }
 
   /// RP istorija pagal sportą — `user_sports.rp_history`.

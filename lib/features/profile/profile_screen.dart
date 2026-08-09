@@ -12,6 +12,7 @@ import '../../core/theme/qort_theme.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
 import '../../core/services/user_profile_loader.dart';
+import '../../core/services/user_stats_service.dart';
 import '../../core/utils/sport_levels.dart';
 import '../../core/utils/sport_icons.dart';
 import 'user_model.dart';
@@ -125,64 +126,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Win rate per sportą — ta pati unifikuota logika kaip Insights / Mano rezultatai
+  /// (Blitz individual + team via winner_team_id, sport iš blitz_lobbies).
   Future<void> _loadAllWinRates() async {
     setState(() => _loadingWinRates = true);
 
     try {
-      final myId = Supabase.instance.client.auth.currentUser?.id;
-      if (myId == null) {
-        if (mounted) setState(() => _loadingWinRates = false);
-        return;
-      }
+      UserStatsService.invalidateCache();
+      final allMatches =
+          await UserStatsService.getAllUserMatches(widget.user.id);
 
-      final results = await Future.wait([
-        Supabase.instance.client
-            .from('matches')
-            .select('winner_id, player1_id, player2_id, tournaments(sport)')
-            .or('player1_id.eq.$myId,player2_id.eq.$myId')
-            .eq('status', 'completed'),
-        Supabase.instance.client
-            .from('external_records')
-            .select('sport, i_won, record_type')
-            .eq('user_id', myId),
-      ]);
-
-      final matches = results[0] as List;
-      final externals = results[1] as List;
       final perSport = <String, Map<String, int>>{};
 
-      for (final m in matches) {
-        final sport = (m['tournaments'] as Map?)?['sport']?.toString();
+      for (final m in allMatches) {
+        final sport = m.sport;
         if (sport == null || sport.isEmpty) continue;
+        if (m.isBye) continue;
 
-        perSport.putIfAbsent(sport, () => {'wins': 0, 'total': 0});
-        perSport[sport]!['total'] = perSport[sport]!['total']! + 1;
-
-        if (m['winner_id'] != null && m['winner_id'] == myId) {
+        perSport.putIfAbsent(sport, () => {'wins': 0, 'losses': 0});
+        if (m.iWon) {
           perSport[sport]!['wins'] = perSport[sport]!['wins']! + 1;
-        }
-      }
-
-      for (final r in externals) {
-        final sport = r['sport']?.toString();
-        if (sport == null || sport.isEmpty) continue;
-
-        final iWon = r['i_won'] as bool?;
-        if (iWon == null && r['record_type'] != 'tournament') continue;
-
-        perSport.putIfAbsent(sport, () => {'wins': 0, 'total': 0});
-        perSport[sport]!['total'] = perSport[sport]!['total']! + 1;
-
-        if (iWon == true) {
-          perSport[sport]!['wins'] = perSport[sport]!['wins']! + 1;
+        } else {
+          perSport[sport]!['losses'] = perSport[sport]!['losses']! + 1;
         }
       }
 
       final rates = <String, int>{};
       for (final entry in perSport.entries) {
-        final total = entry.value['total']!;
         final wins = entry.value['wins']!;
-        rates[entry.key] = total > 0 ? ((wins / total) * 100).round() : 0;
+        final losses = entry.value['losses']!;
+        final total = wins + losses;
+        final rate = total > 0 ? ((wins / total) * 100).round() : 0;
+        rates[entry.key] = rate;
+        debugPrint(
+          '[winRate] sport=${entry.key} matches=$total W=$wins L=$losses rate=$rate%',
+        );
       }
 
       if (mounted) {
@@ -257,15 +235,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // MATEMATINĖ LOGIKA (Pasaulinio lygio RP)
   // =======================================================
 
-  int _getLevelMaxRp(String sportName, int level) {
-    return SportLevels.maxRpForLevel(_entryForSport(sportName), level);
-  }
-
-  int _calculateGlobalRp(int localRp, int level, String sportName) {
-    int maxRp = _getLevelMaxRp(sportName, level);
-    return (localRp * (maxRp / 3000.0)).round();
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.qortPalette;
@@ -273,9 +242,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     // EINAMASIS = official_rp (SportDetails.rp) — tas pats šaltinis kaip Leaderboard
     final int officialRp = sport?.rp ?? 0;
-    final int globalRp = sport != null
-        ? _calculateGlobalRp(officialRp, sport.level, sport.name)
-        : 0;
 
     return Scaffold(
       backgroundColor: p.background,
@@ -389,7 +355,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 30),
 
-            // --- 4 TAŠKŲ KORTELĖS ---
+            // --- 3 TAŠKŲ KORTELĖS: EINAMASIS / XP / BP ---
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
@@ -412,16 +378,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _buildPointsCard(
-                      'GLOBALUS',
-                      '~$globalRp',
-                      'Ekviv.',
-                      const Color(0xFF3B82F6),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _buildPointsCard(
                       'XP',
@@ -439,7 +396,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _buildPointsCard(
                       'BP',
@@ -639,7 +596,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
           decoration: BoxDecoration(
             color: QortColors.surface,
             borderRadius: BorderRadius.circular(12),
@@ -658,9 +615,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 title,
                 style: TextStyle(
                   color: color,
-                  fontSize: 9,
+                  fontSize: 10,
                   fontWeight: FontWeight.bold,
-                  letterSpacing: 0.6,
+                  letterSpacing: 1.0,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -670,8 +627,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 value,
                 style: TextStyle(
                   color: QortColors.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 22,
                   fontFamily: 'Anton',
                 ),
                 maxLines: 1,
