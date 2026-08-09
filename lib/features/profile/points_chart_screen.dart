@@ -45,7 +45,10 @@ class _PointsChartScreenState extends State<PointsChartScreen> {
       if (widget.type == 'xp') {
         events = await UserStatsService.getXpHistory(widget.userId);
       } else if (widget.type == 'bp') {
-        events = await UserStatsService.getBpHistory(widget.userId);
+        events = await UserStatsService.getBpHistory(
+          widget.userId,
+          sport: widget.sport,
+        );
       } else if (widget.type == 'rp_current') {
         events = await _loadRpHistory();
       } else {
@@ -155,13 +158,16 @@ class _PointsChartScreenState extends State<PointsChartScreen> {
   }
 
   String get _title {
+    final sportSuffix = (widget.sport != null && widget.sport!.isNotEmpty)
+        ? ' · ${widget.sport!.toUpperCase()}'
+        : '';
     switch (widget.type) {
       case 'xp':
         return 'XP ISTORIJA';
       case 'bp':
-        return 'BP ISTORIJA';
+        return 'BP ISTORIJA$sportSuffix';
       case 'rp_current':
-        return 'EINAMASIS RP';
+        return 'EINAMASIS RP$sportSuffix';
       default:
         return 'GRAFIKAS';
     }

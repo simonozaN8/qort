@@ -374,23 +374,32 @@ class UserStatsService {
     return _ledgerHistory(userId, 'xp');
   }
 
-  /// BP istorija iš `points_ledger`.
-  static Future<List<Map<String, dynamic>>> getBpHistory(String userId) async {
-    return _ledgerHistory(userId, 'bp');
+  /// BP istorija iš `points_ledger`. Optional [sport] filtras.
+  static Future<List<Map<String, dynamic>>> getBpHistory(
+    String userId, {
+    String? sport,
+  }) async {
+    return _ledgerHistory(userId, 'bp', sport: sport);
   }
 
   static Future<List<Map<String, dynamic>>> _ledgerHistory(
     String userId,
-    String pointType,
-  ) async {
-    final result = await _client
+    String pointType, {
+    String? sport,
+  }) async {
+    var query = _client
         .from('points_ledger')
         .select(
-          'amount, balance_after, action_code, label, created_at',
+          'amount, balance_after, action_code, label, created_at, sport',
         )
         .eq('user_id', userId)
-        .eq('point_type', pointType)
-        .order('created_at', ascending: true);
+        .eq('point_type', pointType);
+
+    if (sport != null && sport.isNotEmpty) {
+      query = query.eq('sport', sport);
+    }
+
+    final result = await query.order('created_at', ascending: true);
 
     final events = <Map<String, dynamic>>[];
     var cumulative = 0;
@@ -400,7 +409,11 @@ class UserStatsService {
       final amount = (map['amount'] as num?)?.toInt() ?? 0;
       cumulative += amount;
       final action = map['action_code']?.toString() ?? '';
-      final balanceAfter = (map['balance_after'] as num?)?.toInt();
+      // Su sport filtru balance_after gali būti globalus — naudok running sum
+      final useRunning = sport != null && sport.isNotEmpty;
+      final balanceAfter = useRunning
+          ? null
+          : (map['balance_after'] as num?)?.toInt();
       events.add({
         'date': map['created_at']?.toString() ?? '',
         'amount': amount,

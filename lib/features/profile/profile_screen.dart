@@ -11,11 +11,13 @@ import '../../core/widgets/qort_ambient_background.dart';
 import '../../core/theme/qort_theme.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/sports_catalog_service.dart';
+import '../../core/services/achievement_service.dart';
 import '../../core/services/user_profile_loader.dart';
 import '../../core/services/user_stats_service.dart';
 import '../../core/utils/sport_levels.dart';
 import '../../core/utils/sport_icons.dart';
 import 'user_model.dart';
+import 'achievements_screen.dart';
 import 'edit_profile_screen.dart';
 import 'settings_screen.dart';
 import 'status_avatar.dart';
@@ -53,6 +55,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Map<String, int> _sportWinRates = {};
   bool _loadingWinRates = false;
 
+  /// 'country' | 'city'
+  String _scope = 'country';
+  Map<String, Map<String, dynamic>> _positions = {};
+
+  int _winStreak = 0;
+  String? _streakSport;
+  List<Map<String, dynamic>> _activeBadges = [];
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +70,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _loadSportCatalog();
     _loadIsSuperAdmin();
     _loadAllWinRates();
+    _loadPositions();
+    _loadStreakAndBadges();
+    _checkNewAchievements();
+  }
+
+  Future<void> _loadStreakAndBadges() async {
+    try {
+      if (_selectedSportName.isNotEmpty) {
+        final streak = await AchievementService.getWinStreakForSport(
+          widget.user.id,
+          _selectedSportName,
+        );
+        if (mounted) {
+          setState(() {
+            _winStreak = streak;
+            _streakSport = _selectedSportName;
+          });
+        }
+      } else if (mounted) {
+        setState(() {
+          _winStreak = 0;
+          _streakSport = null;
+        });
+      }
+
+      final badges =
+          await AchievementService.getActiveBadges(widget.user.id);
+      if (mounted) setState(() => _activeBadges = badges);
+    } catch (e) {
+      debugPrint('Klaida kraunant streak/badges: $e');
+    }
+  }
+
+  Future<void> _checkNewAchievements() async {
+    try {
+      final newAchievements =
+          await AchievementService.checkAndUnlock(widget.user.id);
+      if (!mounted || newAchievements.isEmpty) return;
+
+      for (final _ in newAchievements) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                Icon(LucideIcons.award, color: Color(0xFFFFD700)),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Naujas apdovanojimas!',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: Colors.black,
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Klaida tikrinant achievements: $e');
+    }
   }
 
   Future<void> _loadIsSuperAdmin() async {
@@ -121,9 +194,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
         setState(_checkSelectedSport);
       }
       await _loadAllWinRates();
+      await _loadPositions();
+      await _loadStreakAndBadges();
+      await _checkNewAchievements();
     } catch (e) {
       debugPrint("Klaida atnaujinant profilį: $e");
     }
+  }
+
+  Future<void> _loadPositions() async {
+    final client = Supabase.instance.client;
+    final sport = _selectedSportName.isNotEmpty ? _selectedSportName : null;
+    final myCity = widget.user.city;
+    final scopeValue = _scope == 'city' && myCity.isNotEmpty ? myCity : 'Lietuva';
+
+    Future<Map<String, dynamic>> fetchPos({
+      required String metric,
+      String? sportArg,
+    }) async {
+      try {
+        final pos = await client.rpc('get_user_position', params: {
+          'p_user_id': widget.user.id,
+          'p_metric_type': metric,
+          'p_sport': sportArg,
+          'p_scope': _scope == 'city' && myCity.isNotEmpty ? 'city' : 'country',
+          'p_scope_value': scopeValue,
+        });
+        final change = await client.rpc('get_position_change', params: {
+          'p_user_id': widget.user.id,
+          'p_metric_type': metric,
+          'p_sport': sportArg,
+          'p_scope': _scope == 'city' && myCity.isNotEmpty ? 'city' : 'country',
+          'p_scope_value': scopeValue,
+        });
+        final posMap = pos is Map
+            ? Map<String, dynamic>.from(pos)
+            : <String, dynamic>{};
+        final changeMap = change is Map
+            ? Map<String, dynamic>.from(change)
+            : <String, dynamic>{};
+        return {
+          ...posMap,
+          'change': (changeMap['change'] as num?)?.toInt() ?? 0,
+        };
+      } catch (e) {
+        debugPrint('[positions] $metric failed: $e');
+        return {'position': null, 'total': 0, 'value': 0, 'change': 0};
+      }
+    }
+
+    final results = await Future.wait([
+      fetchPos(metric: 'rp', sportArg: sport),
+      fetchPos(metric: 'xp'),
+      fetchPos(metric: 'bp', sportArg: sport),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      _positions = {
+        'rp': results[0],
+        'xp': results[1],
+        'bp': results[2],
+      };
+    });
   }
 
   /// Win rate per sportą — ta pati unifikuota logika kaip Insights / Mano rezultatai
@@ -293,7 +426,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             Center(
               child: Stack(
-                alignment: Alignment.bottomRight,
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
                 children: [
                   GestureDetector(
                     onTap: _uploadImage,
@@ -308,20 +442,73 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             displayName: widget.user.displayName,
                             radius: 50,
                             xp: widget.user.xp,
-                            winStreak: widget.user.winStreak,
+                            // Sport-specific streak drives fire glow;
+                            // count badge is drawn separately below.
+                            winStreak: _winStreak,
                             isVerified: true,
                           ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF3B82F6),
-                      shape: BoxShape.circle,
+                  if (_winStreak >= 3)
+                    Positioned(
+                      top: -8,
+                      right: -8,
+                      child: Tooltip(
+                        message: _streakSport != null
+                            ? '$_winStreak W iš eilės · $_streakSport'
+                            : '$_winStreak W iš eilės',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.orange,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.black, width: 2),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.orange.withValues(alpha: 0.6),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                LucideIcons.flame,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                '$_winStreak',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                    child: const Icon(
-                      LucideIcons.camera,
-                      color: Colors.white,
-                      size: 16,
+                  ..._buildAchievementBadgeStack(),
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF3B82F6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        LucideIcons.camera,
+                        color: Colors.white,
+                        size: 16,
+                      ),
                     ),
                   ),
                 ],
@@ -353,7 +540,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
 
-            const SizedBox(height: 30),
+            const SizedBox(height: 20),
 
             // --- 3 TAŠKŲ KORTELĖS: EINAMASIS / XP / BP ---
             Padding(
@@ -364,8 +551,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: _buildPointsCard(
                       'EINAMASIS',
                       officialRp.toString(),
-                      'Official',
                       const Color(0xFFEAB308),
+                      position: _positions['rp'],
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -383,8 +570,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: _buildPointsCard(
                       'XP',
                       widget.user.xp.toString(),
-                      'Aktyv.',
                       const Color(0xFFEF9F27),
+                      position: _positions['xp'],
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -400,15 +587,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Expanded(
                     child: _buildPointsCard(
                       'BP',
-                      widget.user.blitzPoints.toString(),
-                      'Blitz',
+                      ((_positions['bp']?['value'] as num?)?.toInt() ??
+                              (sport == null
+                                  ? widget.user.blitzPoints
+                                  : 0))
+                          .toString(),
                       const Color(0xFFD946EF),
+                      position: _positions['bp'],
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => PointsChartScreen(
                             userId: widget.user.id,
                             type: 'bp',
+                            sport: sport?.name,
                           ),
                         ),
                       ),
@@ -418,7 +610,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
 
-            const SizedBox(height: 30),
+            const SizedBox(height: 16),
+            _buildScopeToggle(),
+            const SizedBox(height: 16),
 
             if (widget.user.sportsList.isNotEmpty)
               SizedBox(
@@ -431,7 +625,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     final s = widget.user.sportsList[index];
                     final isSel = s.name == _selectedSportName;
                     return GestureDetector(
-                      onTap: () => setState(() => _selectedSportName = s.name),
+                      onTap: () {
+                        setState(() => _selectedSportName = s.name);
+                        _loadPositions();
+                        _loadStreakAndBadges();
+                      },
                       child: Container(
                         margin: const EdgeInsets.only(right: 10),
                         padding: const EdgeInsets.symmetric(
@@ -582,21 +780,83 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildScopeToggle() {
+    final myCity = widget.user.city;
+    final hasCity = myCity.isNotEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(LucideIcons.mapPin, color: QortColors.textSecondary, size: 12),
+          const SizedBox(width: 6),
+          const Text(
+            'Palyginti:',
+            style: TextStyle(color: QortColors.textSecondary, fontSize: 11),
+          ),
+          const SizedBox(width: 8),
+          if (hasCity) ...[
+            _scopeChip(myCity, 'city'),
+            const SizedBox(width: 4),
+          ],
+          _scopeChip('Lietuva', 'country'),
+        ],
+      ),
+    );
+  }
+
+  Widget _scopeChip(String label, String scopeId) {
+    final selected = _scope == scopeId;
+    return InkWell(
+      onTap: () {
+        setState(() => _scope = scopeId);
+        _loadPositions();
+      },
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFFEF9F27).withValues(alpha: 0.3)
+              : QortColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? const Color(0xFFEF9F27) : QortColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? const Color(0xFFEF9F27) : QortColors.textSecondary,
+            fontSize: 10,
+            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+      ),
+    );
+  }
+
   // KORTELĖS
   Widget _buildPointsCard(
     String title,
     String value,
-    String subtitle,
     Color color, {
     VoidCallback? onTap,
+    Map<String, dynamic>? position,
   }) {
+    final pos = (position?['position'] as num?)?.toInt();
+    final total = (position?['total'] as num?)?.toInt();
+    final change = (position?['change'] as num?)?.toInt() ?? 0;
+    final numericValue = int.tryParse(value) ?? 0;
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           decoration: BoxDecoration(
             color: QortColors.surface,
             borderRadius: BorderRadius.circular(12),
@@ -622,7 +882,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(
                 value,
                 style: TextStyle(
@@ -633,16 +893,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  color: QortColors.textSecondary,
-                  fontSize: 9,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              const SizedBox(height: 4),
+              if (pos != null && total != null && total > 0)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '#$pos',
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Text(
+                      'iš $total',
+                      style: const TextStyle(
+                        color: QortColors.textSecondary,
+                        fontSize: 9,
+                      ),
+                    ),
+                    if (change != 0) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        change > 0
+                            ? LucideIcons.trendingUp
+                            : LucideIcons.trendingDown,
+                        color: change > 0 ? Colors.green : Colors.red,
+                        size: 10,
+                      ),
+                      Text(
+                        '${change.abs()}',
+                        style: TextStyle(
+                          color: change > 0 ? Colors.green : Colors.red,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ],
+                )
+              else if (title == 'BP' && numericValue == 0)
+                const Text(
+                  'nėra istorijos',
+                  style: TextStyle(
+                    color: QortColors.textSecondary,
+                    fontSize: 8,
+                    fontStyle: FontStyle.italic,
+                  ),
+                )
+              else
+                const SizedBox(height: 12),
             ],
           ),
         ),
@@ -781,6 +1084,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const Divider(height: 1, color: QortColors.border, indent: 44),
               _profileZoneRow(
                 context,
+                icon: LucideIcons.award,
+                iconColor: const Color(0xFFEF9F27),
+                title: 'Apdovanojimai',
+                subtitle: 'Pasiekimai, medaliai, badges',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        AchievementsScreen(userId: widget.user.id),
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: QortColors.border, indent: 44),
+              _profileZoneRow(
+                context,
                 icon: LucideIcons.layoutGrid,
                 iconColor: const Color(0xFFEAB308),
                 title: 'Mano turnyrai',
@@ -861,6 +1179,209 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  List<Widget> _buildAchievementBadgeStack() {
+    final achievementBadges = _activeBadges
+        .where((b) => b['badge_type'] == 'achievement')
+        .toList();
+    final medalBadges = _activeBadges
+        .where((b) => b['badge_type'] == 'tournament_medal')
+        .toList();
+
+    final widgets = <Widget>[];
+
+    // Turnyro medalis — bottom-right (jei yra)
+    if (medalBadges.isNotEmpty) {
+      widgets.add(
+        Positioned(
+          bottom: -4,
+          right: -4,
+          child: _buildMedalBadge(medalBadges.first),
+        ),
+      );
+    }
+
+    if (achievementBadges.isEmpty) return widgets;
+
+    final visibleCount =
+        achievementBadges.length > 3 ? 3 : achievementBadges.length;
+    final hasMedal = medalBadges.isNotEmpty;
+
+    for (var i = 0; i < visibleCount; i++) {
+      final badge = achievementBadges[i];
+      final raw = badge['badge_data'];
+      final data = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      final tier = data['tier']?.toString() ?? 'bronze';
+      final iconName = data['icon']?.toString() ?? 'award';
+
+      final Color color;
+      switch (tier) {
+        case 'gold':
+          color = const Color(0xFFFFD700);
+        case 'silver':
+          color = const Color(0xFFC0C0C0);
+        default:
+          color = const Color(0xFFCD7F32);
+      }
+
+      // bottom-right / bottom-left / top-left
+      // Jei yra turnyro medalis bottom-right — i==0 eina į bottom-left
+      double? bottom;
+      double? right;
+      double? left;
+      double? top;
+
+      if (i == 0) {
+        if (hasMedal) {
+          bottom = -4;
+          left = -4;
+        } else {
+          bottom = -4;
+          right = -4;
+        }
+      } else if (i == 1) {
+        if (hasMedal) {
+          // bottom-left užimtas i==0 → stumiam aukščiau
+          bottom = 28;
+          left = -4;
+        } else {
+          bottom = -4;
+          left = -4;
+        }
+      } else {
+        top = -4;
+        left = -4;
+      }
+
+      widgets.add(
+        Positioned(
+          bottom: bottom,
+          right: right,
+          left: left,
+          top: top,
+          child: Tooltip(
+            message: data['name']?.toString() ?? '',
+            child: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.black, width: 2),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withValues(alpha: 0.6),
+                    blurRadius: 6,
+                  ),
+                ],
+              ),
+              child: Icon(
+                _iconForBadgeName(iconName),
+                color: Colors.black,
+                size: 12,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (achievementBadges.length > 3) {
+      widgets.add(
+        Positioned(
+          top: -8,
+          left: 20,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEF9F27),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.black, width: 2),
+            ),
+            child: Text(
+              '+${achievementBadges.length - 3}',
+              style: const TextStyle(
+                color: Colors.black,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return widgets;
+  }
+
+  IconData _iconForBadgeName(String name) {
+    switch (name) {
+      case 'sparkles':
+        return LucideIcons.sparkles;
+      case 'user-check':
+        return LucideIcons.userCheck;
+      case 'play':
+        return LucideIcons.play;
+      case 'trophy':
+        return LucideIcons.trophy;
+      case 'medal':
+        return LucideIcons.medal;
+      case 'zap':
+        return LucideIcons.zap;
+      case 'flame':
+        return LucideIcons.flame;
+      case 'trending-up':
+        return LucideIcons.trendingUp;
+      case 'crown':
+        return LucideIcons.crown;
+      case 'shuffle':
+        return LucideIcons.shuffle;
+      case 'grid':
+        return LucideIcons.grid;
+      case 'star':
+        return LucideIcons.star;
+      case 'award':
+        return LucideIcons.award;
+      default:
+        return LucideIcons.award;
+    }
+  }
+
+  Widget _buildMedalBadge(Map<String, dynamic> badge) {
+    final raw = badge['badge_data'];
+    final data = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : <String, dynamic>{};
+    final medal = data['medal']?.toString() ?? 'bronze';
+
+    late final Color color;
+    late final IconData icon;
+    switch (medal) {
+      case 'gold':
+        color = const Color(0xFFFFD700);
+        icon = LucideIcons.crown;
+      case 'silver':
+        color = const Color(0xFFC0C0C0);
+        icon = LucideIcons.medal;
+      default:
+        color = const Color(0xFFCD7F32);
+        icon = LucideIcons.medal;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.black, width: 2),
+        boxShadow: [
+          BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8),
+        ],
+      ),
+      child: Icon(icon, color: Colors.black, size: 14),
     );
   }
 
