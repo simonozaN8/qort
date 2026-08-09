@@ -18,7 +18,6 @@ import '../../core/utils/sport_levels.dart';
 import '../../core/utils/sport_icons.dart';
 import 'user_model.dart';
 import 'achievements_screen.dart';
-import 'edit_profile_screen.dart';
 import 'settings_screen.dart';
 import 'status_avatar.dart';
 import 'my_results_screen.dart';
@@ -378,59 +377,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: p.background,
-      appBar: AppBar(
-        backgroundColor: p.surface,
-        elevation: 0,
-        iconTheme: IconThemeData(color: p.textPrimary),
-        actions: [
-          if (_isSuperAdmin)
-            IconButton(
-              icon: const Icon(LucideIcons.shieldAlert, color: Colors.redAccent),
-              tooltip: 'Super Admin skydelis',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const AdminDashboardScreen(),
-                  ),
-                );
-              },
-            ),
-          IconButton(
-            icon: const Icon(LucideIcons.settings, color: QortColors.textSecondary),
-            onPressed: () async {
-              final result = await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => SettingsScreen(user: widget.user),
-                ),
-              );
-              if (result == true) {
-                SportsCatalogService.invalidateCache();
-                _loadSportCatalog();
-                _refreshProfile();
-              }
-            },
-          ),
-        ],
-      ),
       body: Stack(
         children: [
           QortAmbientBackground(palette: p),
-          SingleChildScrollView(
+          SafeArea(
+            bottom: false,
+            child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         padding: EdgeInsets.only(
+          top: 28,
           bottom: AppShellLayout.scrollBottomPadding(context),
         ),
         child: Column(
           children: [
+            const SizedBox(height: 8),
             Center(
               child: Stack(
                 clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
-                  GestureDetector(
+                  InkWell(
                     onTap: _uploadImage,
+                    customBorder: const CircleBorder(),
                     child: _isUploading
                         ? const CircleAvatar(
                             radius: 50,
@@ -442,75 +410,60 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             displayName: widget.user.displayName,
                             radius: 50,
                             xp: widget.user.xp,
-                            // Sport-specific streak drives fire glow;
-                            // count badge is drawn separately below.
-                            winStreak: _winStreak,
-                            isVerified: true,
+                            winStreak: 0,
+                            isVerified: false,
                           ),
                   ),
                   if (_winStreak >= 3)
                     Positioned(
-                      top: -8,
-                      right: -8,
-                      child: Tooltip(
-                        message: _streakSport != null
-                            ? '$_winStreak W iš eilės · $_streakSport'
-                            : '$_winStreak W iš eilės',
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.orange,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.black, width: 2),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.orange.withValues(alpha: 0.6),
-                                blurRadius: 8,
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                LucideIcons.flame,
-                                color: Colors.white,
-                                size: 14,
-                              ),
-                              const SizedBox(width: 2),
-                              Text(
-                                '$_winStreak',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
+                      top: -28,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: Tooltip(
+                          message: _streakSport != null
+                              ? '$_winStreak W iš eilės · $_streakSport'
+                              : '$_winStreak W iš eilės',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.orange,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.black, width: 2),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.orange.withValues(alpha: 0.6),
+                                  blurRadius: 8,
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  LucideIcons.flame,
+                                  color: Colors.white,
+                                  size: 14,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  '$_winStreak',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ..._buildAchievementBadgeStack(),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF3B82F6),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        LucideIcons.camera,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -774,6 +727,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 24),
           ],
         ),
+            ),
           ),
         ],
       ),
@@ -1164,15 +1118,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: LucideIcons.edit3,
                 iconColor: QortColors.textSecondary,
                 title: 'Redaguoti profilį',
-                subtitle: 'Vardas, nuotrauka, miestas, sportai',
+                subtitle: 'Profilis, sportai, privatumas',
                 onTap: () async {
-                  final result = await Navigator.push(
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => const EditProfileScreen(),
+                      builder: (_) => SettingsScreen(user: widget.user),
                     ),
                   );
-                  if (result == true) _refreshProfile();
+                  SportsCatalogService.invalidateCache();
+                  _loadSportCatalog();
+                  _refreshProfile();
                 },
               ),
             ],
@@ -1192,12 +1148,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final widgets = <Widget>[];
 
-    // Turnyro medalis — bottom-right (jei yra)
-    if (medalBadges.isNotEmpty) {
+    // Turnyro medalis — top-left (jei nėra +N perkrovimo)
+    if (medalBadges.isNotEmpty && achievementBadges.length <= 3) {
       widgets.add(
         Positioned(
-          bottom: -4,
-          right: -4,
+          top: -4,
+          left: -4,
+          child: _buildMedalBadge(medalBadges.first),
+        ),
+      );
+    } else if (medalBadges.isNotEmpty) {
+      widgets.add(
+        Positioned(
+          top: 20,
+          left: -4,
           child: _buildMedalBadge(medalBadges.first),
         ),
       );
@@ -1207,7 +1171,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final visibleCount =
         achievementBadges.length > 3 ? 3 : achievementBadges.length;
-    final hasMedal = medalBadges.isNotEmpty;
 
     for (var i = 0; i < visibleCount; i++) {
       final badge = achievementBadges[i];
@@ -1228,32 +1191,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
           color = const Color(0xFFCD7F32);
       }
 
-      // bottom-right / bottom-left / top-left
-      // Jei yra turnyro medalis bottom-right — i==0 eina į bottom-left
-      double? bottom;
+      // #1 top-right, #2 bottom-right, #3 bottom-left
+      double? top;
       double? right;
       double? left;
-      double? top;
+      double? bottom;
 
       if (i == 0) {
-        if (hasMedal) {
-          bottom = -4;
-          left = -4;
-        } else {
-          bottom = -4;
-          right = -4;
-        }
-      } else if (i == 1) {
-        if (hasMedal) {
-          // bottom-left užimtas i==0 → stumiam aukščiau
-          bottom = 28;
-          left = -4;
-        } else {
-          bottom = -4;
-          left = -4;
-        }
-      } else {
         top = -4;
+        right = -4;
+      } else if (i == 1) {
+        bottom = -4;
+        right = -4;
+      } else {
+        bottom = -4;
         left = -4;
       }
 
@@ -1293,7 +1244,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       widgets.add(
         Positioned(
           top: -8,
-          left: 20,
+          left: -8,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             decoration: BoxDecoration(

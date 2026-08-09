@@ -40,15 +40,15 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   List<Map<String, dynamic>> get _filtered {
     if (_filter == 'all') return _achievements;
     if (_filter == 'unlocked') {
-      return _achievements.where((a) => a['unlocked'] == true).toList();
+      return _achievements.where((a) => a['out_unlocked'] == true).toList();
     }
-    return _achievements.where((a) => a['unlocked'] != true).toList();
+    return _achievements.where((a) => a['out_unlocked'] != true).toList();
   }
 
   Map<String, List<Map<String, dynamic>>> get _byCategory {
     final grouped = <String, List<Map<String, dynamic>>>{};
     for (final a in _filtered) {
-      final cat = a['category']?.toString() ?? 'other';
+      final cat = a['out_category']?.toString() ?? 'other';
       grouped.putIfAbsent(cat, () => []).add(a);
     }
     return grouped;
@@ -57,7 +57,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   @override
   Widget build(BuildContext context) {
     final unlockedCount =
-        _achievements.where((a) => a['unlocked'] == true).length;
+        _achievements.where((a) => a['out_unlocked'] == true).length;
     final total = _achievements.length;
 
     return Scaffold(
@@ -154,7 +154,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                                 shrinkWrap: true,
                                 physics: const NeverScrollableScrollPhysics(),
                                 crossAxisCount: cross,
-                                childAspectRatio: 1.0,
+                                childAspectRatio: 0.85,
                                 crossAxisSpacing: 8,
                                 mainAxisSpacing: 8,
                                 children: entry.value
@@ -293,10 +293,16 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   }
 
   Widget _buildAchievementCard(Map<String, dynamic> a) {
-    final unlocked = a['unlocked'] == true;
-    final tier = a['tier']?.toString() ?? 'bronze';
+    final unlocked = a['out_unlocked'] == true;
+    final tier = a['out_tier']?.toString() ?? 'bronze';
     final tierColor = _tierColor(tier);
-    final iconName = a['icon']?.toString() ?? 'award';
+    final iconName = a['out_icon']?.toString() ?? 'award';
+
+    final progressCurrent = _asInt(a['out_progress_current']);
+    final progressNeeded = _asInt(a['out_progress_needed'], 1);
+    final progressPercent = progressNeeded > 0
+        ? (progressCurrent / progressNeeded).clamp(0.0, 1.0)
+        : 0.0;
 
     return InkWell(
       onTap: () => _showAchievementDetail(a),
@@ -333,7 +339,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              a['name']?.toString() ?? '',
+              a['out_name']?.toString() ?? '',
               style: TextStyle(
                 color: unlocked ? Colors.white : Colors.white54,
                 fontSize: 9,
@@ -343,6 +349,33 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+            if (!unlocked && progressNeeded > 1) ...[
+              const SizedBox(height: 4),
+              Container(
+                height: 3,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: progressPercent,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: progressPercent > 0
+                          ? tierColor.withValues(alpha: 0.6)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '$progressCurrent / $progressNeeded',
+                style: const TextStyle(color: Colors.white54, fontSize: 8),
+              ),
+            ],
           ],
         ),
       ),
@@ -350,9 +383,16 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   }
 
   void _showAchievementDetail(Map<String, dynamic> a) {
-    final unlocked = a['unlocked'] == true;
-    final tier = a['tier']?.toString() ?? 'bronze';
+    final unlocked = a['out_unlocked'] == true;
+    final tier = a['out_tier']?.toString() ?? 'bronze';
     final tierColor = _tierColor(tier);
+    final rewardXp = _asInt(a['out_reward_xp']);
+
+    final progressCurrent = _asInt(a['out_progress_current']);
+    final progressNeeded = _asInt(a['out_progress_needed'], 1);
+    final progressPercent = progressNeeded > 0
+        ? (progressCurrent / progressNeeded).clamp(0.0, 1.0)
+        : 0.0;
 
     showDialog(
       context: context,
@@ -374,14 +414,14 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  _iconForName(a['icon']?.toString() ?? 'award'),
+                  _iconForName(a['out_icon']?.toString() ?? 'award'),
                   color: unlocked ? tierColor : Colors.white38,
                   size: 48,
                 ),
               ),
               const SizedBox(height: 16),
               Text(
-                a['name']?.toString() ?? '',
+                a['out_name']?.toString() ?? '',
                 style: const TextStyle(
                   color: Colors.white,
                   fontFamily: 'Anton',
@@ -410,21 +450,134 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                a['description']?.toString() ?? '',
+                a['out_description']?.toString() ?? '',
                 style: const TextStyle(color: Colors.white70, fontSize: 12),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              if (unlocked && a['unlocked_at'] != null)
+              if (!unlocked && progressNeeded > 1) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'PROGRESAS',
+                            style: TextStyle(
+                              color: Colors.white54,
+                              fontSize: 10,
+                              fontFamily: 'Anton',
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                          Text(
+                            '$progressCurrent / $progressNeeded',
+                            style: TextStyle(
+                              color: tierColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: progressPercent,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: tierColor,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        progressPercent >= 1.0
+                            ? 'Pasiektas - atrakinama tuoj pat!'
+                            : 'Liko: ${progressNeeded - progressCurrent}',
+                        style: TextStyle(
+                          color: progressPercent >= 1.0
+                              ? Colors.green
+                              : Colors.white54,
+                          fontSize: 10,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (rewardXp > 0) ...[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF9F27).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFFEF9F27).withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        LucideIcons.star,
+                        color: Color(0xFFEF9F27),
+                        size: 14,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '+$rewardXp XP',
+                        style: const TextStyle(
+                          color: Color(0xFFEF9F27),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (unlocked && a['out_unlocked_at'] != null)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     const Icon(LucideIcons.check, color: Colors.green, size: 14),
                     const SizedBox(width: 6),
                     Text(
-                      'Atrakinta ${_formatDate(a['unlocked_at'].toString())}',
+                      'Atrakinta ${_formatDate(a['out_unlocked_at'].toString())}',
                       style:
                           const TextStyle(color: Colors.green, fontSize: 11),
+                    ),
+                  ],
+                )
+              else if (progressPercent >= 1.0)
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.gift, color: Colors.orange, size: 14),
+                    SizedBox(width: 6),
+                    Text(
+                      'Pasiektas - atrakinama',
+                      style: TextStyle(color: Colors.orange, fontSize: 11),
                     ),
                   ],
                 )
@@ -445,6 +598,12 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
         ),
       ),
     );
+  }
+
+  int _asInt(dynamic v, [int fallback = 0]) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse(v?.toString() ?? '') ?? fallback;
   }
 
   String _tierLabel(String tier) {

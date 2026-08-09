@@ -15,6 +15,7 @@ import 'admin_tournament_control_screen.dart';
 import 'tournament_draft_preview_screen.dart';
 import '../design/design_variants_screen.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/widgets/qort_theme_picker.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -325,6 +326,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_isSuperAdmin) ...[
+              Text(
+                'TEMA',
+                style: GoogleFonts.bebasNeue(
+                  color: p.textPrimary,
+                  fontSize: 18,
+                  letterSpacing: 1,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const QortThemePicker(),
+              const SizedBox(height: 24),
+            ],
             // --- KURTI MYGTUKAS ---
             SizedBox(
               width: double.infinity,
