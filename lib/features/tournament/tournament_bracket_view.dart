@@ -49,6 +49,7 @@ class _TournamentBracketViewState extends State<TournamentBracketView> {
 
   void _setupStages() {
     _availableStages = widget.stages
+        .whereType<Map>()
         .map((s) => Map<String, dynamic>.from(s))
         .toList();
     _selectedStageId = TournamentBracketUtils.selectDefaultStageId(
@@ -1127,7 +1128,10 @@ class _WowBracketCard extends StatelessWidget {
     final isCompleted = match['status'] == 'completed';
     final winnerId = match['winner_id']?.toString();
 
-    String details = match['match_details']?['score_str']?.toString() ?? "";
+    final rawDetails = match['match_details'];
+    final detailsMap =
+        rawDetails is Map ? Map<String, dynamic>.from(rawDetails) : null;
+    String details = detailsMap?['score_str']?.toString() ?? "";
     if (details == "BYE") details = "";
 
     Color accentColor = isSpecial ? const Color(0xFFF59E0B) : palette.primary;

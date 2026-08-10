@@ -96,7 +96,7 @@ class QortFormHelpTexts {
   static const createMaxParticipants =
       'Maksimalus dalyvių skaičius vienai kategorijai prieš uždarant registraciją.';
   static const createRpValue =
-      'Bendras RP „bankas“ turnyrui: sistema dalins taškus pagal vietas ir etapus po turnyro.';
+      'RP fondas turnyrui. AUTO = dalyvių sk. × 10. Juostos: 1v 25%, 2v 15%, 3–4 8%, … visi gauna min. 1 RP.';
 
   // —— Valdymo pultas: diviziono etapai ——
   static const stageFormat =

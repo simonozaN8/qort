@@ -77,12 +77,30 @@ class _ScheduleTabState extends State<ScheduleTab> {
     } catch (_) {}
   }
 
-  String _getPlayerName(String? id) {
+  String _getPlayerName(dynamic id) {
     if (id == null) return "TBD (Laukiama varžovo)";
+    final idStr = id.toString();
     for (var p in widget.participants) {
-      if (p['user_id'] == id) return p['team_name'] ?? "Žaidėjas";
+      if (p is! Map) continue;
+      if (p['user_id']?.toString() == idStr) {
+        return p['team_name']?.toString() ?? "Žaidėjas";
+      }
     }
     return "Nežinomas";
+  }
+
+  Map<String, dynamic>? _stageById(String stageId) {
+    for (final s in widget.stages) {
+      if (s is Map && s['id']?.toString() == stageId) {
+        return Map<String, dynamic>.from(s);
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _matchDetailsMap(dynamic raw) {
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return null;
   }
 
   Future<void> _updateMatchStatus(
@@ -395,7 +413,9 @@ class _ScheduleTabState extends State<ScheduleTab> {
                             bullets: QortFormHelpTexts.matchesTab,
                           );
                         }
-                        return _buildMatchCard(displayMatches[index - 1]);
+                        final raw = displayMatches[index - 1];
+                        if (raw is! Map) return const SizedBox.shrink();
+                        return _buildMatchCard(Map<String, dynamic>.from(raw));
                       },
                     ),
             ),
@@ -419,15 +439,17 @@ class _ScheduleTabState extends State<ScheduleTab> {
     final p2Name = _getPlayerName(p2Id);
     final status = match['status'];
 
-    final isMeP1 = widget.currentUserId != null && p1Id == widget.currentUserId;
-    final isMeP2 = widget.currentUserId != null && p2Id == widget.currentUserId;
+    final isMeP1 = widget.currentUserId != null &&
+        p1Id != null &&
+        p1Id.toString() == widget.currentUserId;
+    final isMeP2 = widget.currentUserId != null &&
+        p2Id != null &&
+        p2Id.toString() == widget.currentUserId;
     final isParticipant = isMeP1 || isMeP2;
 
     String stageId = match['stage']?.toString() ?? '';
-    var stageObj = widget.stages.firstWhere(
-      (s) => s['id'] == stageId,
-      orElse: () => null,
-    );
+    // Negalima firstWhere(orElse: () => null) ant List<Map> — crash'ina.
+    final stageObj = _stageById(stageId);
 
     String stageLabel = "MAČAS";
     Color labelColor = QortModeColors.competition;
@@ -458,11 +480,21 @@ class _ScheduleTabState extends State<ScheduleTab> {
     // IŠMANUSIS RAUNDŲ PAVADINIMAS
     if (isKnockout && match['round'] != null) {
       int r = int.tryParse(match['round'].toString()) ?? 1;
-      if (r == 99) {
+      final details = match['match_details'];
+      final placementLabel = details is Map
+          ? details['label']?.toString()
+          : null;
+      if (placementLabel != null && placementLabel.isNotEmpty) {
+        stageLabel += " (${placementLabel.toUpperCase()})";
+      } else if (r == 99) {
         stageLabel += " (DĖL 3 VIETOS)";
-      } else if (r > 100)
+      } else if (r == 98) {
+        stageLabel += " (DĖL 5 VIETOS)";
+      } else if (r == 97) {
+        stageLabel += " (DĖL 7 VIETOS)";
+      } else if (r > 100) {
         stageLabel += " (DĖL ${r - 100} VIETOS)";
-      else {
+      } else {
         int matchesInRound = widget.matches
             .where((x) => x['stage'] == stageId && x['round'] == r)
             .length;
@@ -682,19 +714,25 @@ class _ScheduleTabState extends State<ScheduleTab> {
                                 fontSize: 26,
                               ),
                             ),
-                            if (match['match_details'] != null &&
-                                match['match_details']['score_str'] != null &&
-                                match['match_details']['score_str']
-                                    .toString()
-                                    .isNotEmpty)
-                              Text(
-                                match['match_details']['score_str'],
-                                style: const TextStyle(
-                                  color: Colors.redAccent,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                            Builder(
+                              builder: (_) {
+                                final details =
+                                    _matchDetailsMap(match['match_details']);
+                                final scoreStr =
+                                    details?['score_str']?.toString();
+                                if (scoreStr == null || scoreStr.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Text(
+                                  scoreStr,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                );
+                              },
+                            ),
                           ],
                         )
                       : Text(

@@ -16,6 +16,7 @@ import '../../core/services/partner_code_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/services/rules_template_service.dart';
 import '../../core/utils/datetime_utils.dart';
+import '../../core/utils/rp_calculator.dart';
 import '../../core/utils/sport_levels.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/widgets/qort_form_help.dart';
@@ -53,7 +54,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   final _prizeCtrl = TextEditingController();
   final _prizesInfoCtrl = TextEditingController();
   final _maxParticipantsCtrl = TextEditingController(text: "16");
-  final _rpValueCtrl = TextEditingController(text: "1000");
+  final _rpValueCtrl = TextEditingController(text: "160");
+  bool _useCustomRp = false;
   final List<_PricingTierDraft> _pricingTiers = [
     _PricingTierDraft(name: 'Įprasta', priceText: '20'),
   ];
@@ -103,11 +105,43 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   @override
   void initState() {
     super.initState();
+    _maxParticipantsCtrl.addListener(_onMaxParticipantsChanged);
     _loadSportOptions();
     _checkSuperAdmin();
     if (_isEditMode) {
       _loadEventForEdit();
+    } else {
+      _syncRecommendedRp();
     }
+  }
+
+  int get _maxParticipantsCount =>
+      int.tryParse(_maxParticipantsCtrl.text.trim()) ?? 16;
+
+  int get _effectiveRpPool {
+    if (_useCustomRp) {
+      return int.tryParse(_rpValueCtrl.text.trim()) ??
+          RpCalculator.recommendedPool(_maxParticipantsCount);
+    }
+    return RpCalculator.recommendedPool(_maxParticipantsCount);
+  }
+
+  void _onMaxParticipantsChanged() {
+    if (!mounted) return;
+    if (!_useCustomRp) {
+      _syncRecommendedRp();
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _syncRecommendedRp() {
+    final recommended =
+        RpCalculator.recommendedPool(_maxParticipantsCount).toString();
+    if (_rpValueCtrl.text != recommended) {
+      _rpValueCtrl.text = recommended;
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _checkSuperAdmin() async {
@@ -202,7 +236,15 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
         final first = tournaments.first as Map<String, dynamic>;
         _maxParticipantsCtrl.text =
             first['max_participants']?.toString() ?? '16';
-        _rpValueCtrl.text = first['rp_value']?.toString() ?? '1000';
+        final storedRp =
+            int.tryParse(first['rp_value']?.toString() ?? '0') ?? 0;
+        if (storedRp > 0) {
+          _useCustomRp = true;
+          _rpValueCtrl.text = storedRp.toString();
+        } else {
+          _useCustomRp = false;
+          _syncRecommendedRp();
+        }
         _prizeCtrl.text = first['prize_pool']?.toString() ?? '';
         _minAgeCtrl.text = first['min_age']?.toString() ?? '16';
         _maxAgeCtrl.text = first['max_age']?.toString() ?? '99';
@@ -329,6 +371,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
 
   @override
   void dispose() {
+    _maxParticipantsCtrl.removeListener(_onMaxParticipantsChanged);
     _nameCtrl.dispose();
     _locationCtrl.dispose();
     _descriptionCtrl.dispose();
@@ -1567,7 +1610,11 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           'location': _locationCtrl.text.trim(),
           'max_participants': int.tryParse(_maxParticipantsCtrl.text) ?? 16,
           'entry_fee': entryFee,
-          'rp_value': int.tryParse(_rpValueCtrl.text) ?? 1000,
+          // 0 = dinaminis pool (dalys × 10 baigiant turnyrą)
+          'rp_value': _useCustomRp
+              ? (int.tryParse(_rpValueCtrl.text.trim()) ??
+                  RpCalculator.recommendedPool(_maxParticipantsCount))
+              : 0,
           'prize_pool': _prizeCtrl.text.trim(),
           'start_date': _startDate.toIso8601String(),
           'end_date': _endDate.toIso8601String(),
@@ -1916,13 +1963,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               icon: LucideIcons.users,
               help: QortFormHelpTexts.createMaxParticipants,
             ),
-            _buildTextField(
-              _rpValueCtrl,
-              "Bendra RP Taškų vertė (Nugalėtojui 100%)",
-              isNumber: true,
-              icon: LucideIcons.award,
-              help: QortFormHelpTexts.createRpValue,
-            ),
+            _buildRpPoolSection(),
 
             const SizedBox(height: 30),
             _buildSectionTitle("RENGINIO KATEGORIJOS (DIVIZIONAI)"),
@@ -2358,6 +2399,161 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildRpPoolSection() {
+    final maxP = _maxParticipantsCount;
+    final recommended = RpCalculator.recommendedPool(maxP);
+    final pool = _effectiveRpPool;
+    final canEdit = _isSuperAdmin;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: QortFieldHelpLabel(
+                  label: 'RP FONDAS',
+                  help: QortFormHelpTexts.createRpValue,
+                ),
+              ),
+              if (!_useCustomRp)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'AUTO',
+                    style: TextStyle(
+                      color: Colors.green,
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Rekomenduojama: $recommended RP ($maxP × 10)',
+            style: const TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _rpValueCtrl,
+                  enabled: canEdit && _useCustomRp,
+                  keyboardType: TextInputType.number,
+                  style: TextStyle(
+                    color: canEdit && _useCustomRp
+                        ? QortColors.textPrimary
+                        : QortColors.textSecondary,
+                    fontSize: 16,
+                  ),
+                  cursorColor: QortColors.primary,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: '$recommended',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    prefixIcon: const Icon(
+                      LucideIcons.award,
+                      color: QortColors.textSecondary,
+                      size: 20,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFF18181B),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Colors.white10),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Colors.white10),
+                    ),
+                    disabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Colors.white10),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFEF9F27)),
+                    ),
+                  ),
+                ),
+              ),
+              if (canEdit) ...[
+                const SizedBox(width: 8),
+                Switch(
+                  value: _useCustomRp,
+                  onChanged: (v) {
+                    setState(() {
+                      _useCustomRp = v;
+                      if (!v) {
+                        _syncRecommendedRp();
+                      }
+                    });
+                  },
+                  activeThumbColor: const Color(0xFFEF9F27),
+                ),
+                const Text(
+                  'Keisti',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text(
+              'RP paskirstymas',
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            iconColor: const Color(0xFFEF9F27),
+            collapsedIconColor: Colors.white54,
+            children: [
+              ...RpCalculator.previewTable(
+                participantCount: maxP,
+                pool: pool,
+              ).map(
+                (row) => Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${row['label']} (${row['percent']})',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                      Text(
+                        '${row['rp']} RP',
+                        style: const TextStyle(
+                          color: Color(0xFFEF9F27),
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

@@ -45,10 +45,13 @@ class _LadderTabState extends State<LadderTab> {
       });
 
       if (widget.currentUserId != null) {
-        final me = players.firstWhere(
-          (p) => p['user_id'] == widget.currentUserId,
-          orElse: () => null,
-        );
+        Map<String, dynamic>? me;
+        for (final p in players) {
+          if (p is Map && p['user_id']?.toString() == widget.currentUserId) {
+            me = Map<String, dynamic>.from(p);
+            break;
+          }
+        }
         if (me != null) {
           _myPosition = me['ladder_position'] ?? 999;
         }

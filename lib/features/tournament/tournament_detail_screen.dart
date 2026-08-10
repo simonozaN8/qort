@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/utils/display_names.dart';
+import '../../core/utils/rp_calculator.dart';
+import '../../core/utils/tournament_stage_order.dart';
 import '../../core/widgets/qort_form_help.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -14,6 +18,7 @@ import 'tournament_bracket_view.dart';
 import 'tournament_chat_tab.dart';
 import 'schedule_tab.dart';
 import 'ladder_tab.dart';
+import 'results_tab.dart';
 import 'tournament_engine.dart';
 import '../../core/services/match_auto_activate_service.dart';
 import '../../core/services/match_dispute_service.dart';
@@ -22,7 +27,6 @@ import '../../core/constants/query_limits.dart';
 import '../../core/constants/match_constants.dart';
 import '../../core/models/sport_catalog_entry.dart';
 import '../../core/services/tournament_registration_service.dart';
-import '../../core/services/points_award_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/widgets/pricing_tier_display.dart';
 import '../../core/services/sports_catalog_service.dart';
@@ -56,6 +60,13 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   bool _isAdmin = false;
   bool _isParticipating = false;
   List<dynamic> _stages = [];
+  String? _tournamentStatus;
+  bool _forceShowResults = false;
+  final Set<int> _builtTabs = {0};
+
+  /// Trumpas cache — greitas antras atidarymas to paties turnyro.
+  static final Map<String, _TournamentDetailCache> _detailCache = {};
+  static const _cacheTtl = Duration(minutes: 5);
 
   int _myLevelInThisSport = 1;
   SportCatalogEntry? _sportCatalogEntry;
@@ -73,83 +84,167 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     _matchFormat = widget.tournament['match_format'] ?? "Standard";
 
     if (widget.tournament['stages_config'] != null) {
-      _stages = widget.tournament['stages_config'] is List
+      final raw = widget.tournament['stages_config'] is List
           ? List.from(widget.tournament['stages_config'])
           : [widget.tournament['stages_config']];
+      // stages_config kartais saugomas child-first (Finalas → grupės); rodymui
+      // rikiuojame: šaltiniai → paguoda → finalas.
+      _stages = TournamentStageOrder.sortedForDisplay(raw);
     }
 
+    _tournamentStatus = widget.tournament['status']?.toString();
     _tabController = TabController(
-      length: 6,
+      length: _tabCount,
       vsync: this,
-      initialIndex: widget.initialTabIndex,
+      initialIndex: widget.initialTabIndex.clamp(0, _tabCount - 1),
     );
+    _tabController.addListener(_onTabChanged);
     _loadAllData();
   }
 
+  void _onTabChanged() {
+    if (_tabController.indexIsChanging) return;
+    final i = _tabController.index;
+    if (_builtTabs.add(i) && mounted) setState(() {});
+  }
+
+  bool get _showResultsTab {
+    final s = (_tournamentStatus ?? widget.tournament['status']?.toString() ?? '')
+        .toLowerCase();
+    return _forceShowResults || s == 'finished' || s == 'completed';
+  }
+
+  int get _tabCount => 6 + (_showResultsTab ? 1 : 0);
+
+  int get _resultsTabIndex => 5; // po DALYVIAI
+
+  void _syncTabController({int? preferIndex}) {
+    final len = _tabCount;
+    if (_tabController.length == len) return;
+    final old = _tabController;
+    old.removeListener(_onTabChanged);
+    final idx = (preferIndex ?? old.index).clamp(0, len - 1);
+    _tabController = TabController(length: len, vsync: this, initialIndex: idx);
+    _tabController.addListener(_onTabChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  @override
+  void dispose() {
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadAllData() async {
-    setState(() => _isLoading = true);
+    final sw = Stopwatch()..start();
+    final tId = widget.tournament['id'].toString();
+    final client = Supabase.instance.client;
+    final eventId = widget.tournament['event_id']?.toString();
+    final sport = widget.tournament['sport']?.toString() ?? '';
+
+    // Cache → greitas pirmas paint
+    final cached = _detailCache[tId];
+    final cacheHit = cached != null &&
+        DateTime.now().difference(cached.at) < _cacheTtl;
+    if (cacheHit && mounted) {
+      setState(() {
+        _participants = cached.participants;
+        _matches = cached.matches;
+        _tournamentStatus = cached.status ?? _tournamentStatus;
+        _pricingTiers = cached.tiers;
+        _eventRules = cached.eventRules;
+        _isParticipating = _currentUserId != null &&
+            cached.participants.any((p) => p['user_id'] == _currentUserId);
+        _isLoading = false;
+        _syncTabController();
+      });
+      debugPrint(
+        '[tournament] cache hit ${sw.elapsedMilliseconds}ms id=$tId',
+      );
+    } else if (mounted) {
+      setState(() => _isLoading = true);
+    }
+
     try {
-      final tId = widget.tournament['id'].toString();
-      final client = Supabase.instance.client;
+      // CRITICAL PATH — viskas lygiagrečiai (be reconcile/autoConfirm)
+      const matchesSelect =
+          'id, tournament_id, stage, round, match_num, group_name, '
+          'player1_id, player2_id, status, score_p1, score_p2, winner_id, '
+          'scheduled_time, venue_name, location_name, match_details, '
+          'submitted_at, updated_at, submitter_id';
 
-      await _checkAutoConfirmations(tId);
-      await MatchAutoActivateService.processForTournament(tId);
-      await TournamentEngine.reconcileBracketAdvances(tId);
-
-      final results = await Future.wait([
+      final futures = <Future<dynamic>>[
         client
             .from('tournament_participants')
-            .select('*')
+            .select(
+              'id, user_id, team_name, division, status, payment_status, '
+              'final_place, earned_rp, earned_xp, ladder_position',
+            )
             .eq('tournament_id', tId)
             .limit(QueryLimits.tournamentParticipants),
         client
             .from('matches')
-            .select('*')
+            .select(matchesSelect)
             .eq('tournament_id', tId)
             .order('round', ascending: true)
             .order('group_name', ascending: true)
             .order('match_num', ascending: true)
             .limit(QueryLimits.tournamentMatches),
-      ]);
+        client
+            .from('tournaments')
+            .select('status')
+            .eq('id', tId)
+            .maybeSingle(),
+        SportsCatalogService.byName(sport),
+        if (_currentUserId != null)
+          client
+              .from('user_sports')
+              .select('level')
+              .eq('user_id', _currentUserId!)
+              .eq('sport', sport)
+              .maybeSingle()
+        else
+          Future<Map<String, dynamic>?>.value(null),
+        if (eventId != null && eventId.isNotEmpty)
+          PricingTierService.listByEvent(eventId)
+        else
+          Future<List<PricingTier>>.value(const []),
+        if (eventId != null && eventId.isNotEmpty)
+          client
+              .from('events')
+              .select('rules')
+              .eq('id', eventId)
+              .maybeSingle()
+        else
+          Future<Map<String, dynamic>?>.value(null),
+      ];
+
+      final results = await Future.wait(futures);
+      debugPrint(
+        '[tournament] critical Future.wait ${sw.elapsedMilliseconds}ms',
+      );
 
       final pData = results[0] as List<dynamic>;
       final mData = results[1] as List<dynamic>;
+      final tStatusRow = results[2] as Map<String, dynamic>?;
+      final freshStatus = tStatusRow?['status']?.toString();
+      final catalog = results[3] as SportCatalogEntry?;
+      final sportRow = results[4] as Map<String, dynamic>?;
+      var tiers = results[5] as List<PricingTier>;
+      final evRow = results[6] as Map<String, dynamic>?;
+      final eventRules = evRow?['rules']?.toString();
 
       bool amIIn = false;
       if (_currentUserId != null) {
         amIIn = pData.any((p) => p['user_id'] == _currentUserId);
-
-        final sportRow = await client
-            .from('user_sports')
-            .select('level')
-            .eq('user_id', _currentUserId!)
-            .eq('sport', widget.tournament['sport']?.toString() ?? '')
-            .maybeSingle();
         if (sportRow != null) {
           _myLevelInThisSport =
               int.tryParse(sportRow['level']?.toString() ?? '1') ?? 1;
         }
-        _sportCatalogEntry = await SportsCatalogService.byName(
-          widget.tournament['sport']?.toString() ?? '',
-        );
+        _sportCatalogEntry = catalog;
       }
 
-      List<PricingTier> tiers = [];
-      String? eventRules;
-      final eventId = widget.tournament['event_id']?.toString();
-      if (eventId != null && eventId.isNotEmpty) {
-        try {
-          tiers = await PricingTierService.listByEvent(eventId);
-        } catch (_) {}
-        try {
-          final ev = await client
-              .from('events')
-              .select('rules')
-              .eq('id', eventId)
-              .maybeSingle();
-          eventRules = ev?['rules']?.toString();
-        } catch (_) {}
-      }
       if (tiers.isEmpty) {
         final fee = (widget.tournament['entry_fee'] as num?)?.toDouble();
         if (fee != null) {
@@ -165,21 +260,107 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         }
       }
 
+      _detailCache[tId] = _TournamentDetailCache(
+        participants: pData,
+        matches: mData,
+        status: freshStatus,
+        tiers: tiers,
+        eventRules: eventRules,
+        at: DateTime.now(),
+      );
+
       if (mounted) {
         setState(() {
           _participants = pData;
           _matches = mData;
+          if (freshStatus != null && freshStatus.isNotEmpty) {
+            _tournamentStatus = freshStatus;
+          }
           _isParticipating = amIIn;
           _pricingTiers = tiers;
           _eventRules = eventRules;
-          _rulesAcknowledged = false;
+          if (!cacheHit) _rulesAcknowledged = false;
           _isLoading = false;
+          _syncTabController();
         });
       }
-    } catch (e) {
-      debugPrint("Klaida: $e");
+      debugPrint(
+        '[tournament] paint-ready ${sw.elapsedMilliseconds}ms '
+        'p=${pData.length} m=${mData.length}',
+      );
+
+      // BACKGROUND: auto-confirm / activate / reconcile — NEBLOKUOJA UI
+      unawaited(_runBackgroundMaintenance(tId));
+    } catch (e, st) {
+      debugPrint('[tournament] load ERROR: $e\n$st');
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _runBackgroundMaintenance(String tId) async {
+    final sw = Stopwatch()..start();
+    try {
+      await _checkAutoConfirmations(tId);
+      await MatchAutoActivateService.processForTournament(tId);
+      await TournamentEngine.reconcileBracketAdvances(tId);
+      debugPrint(
+        '[tournament] bg maintenance ${sw.elapsedMilliseconds}ms',
+      );
+
+      // Soft refresh mačų po reconcile
+      final mData = await Supabase.instance.client
+          .from('matches')
+          .select(
+            'id, tournament_id, stage, round, match_num, group_name, '
+            'player1_id, player2_id, status, score_p1, score_p2, winner_id, '
+            'scheduled_time, venue_name, location_name, match_details, '
+            'submitted_at, updated_at, submitter_id',
+          )
+          .eq('tournament_id', tId)
+          .order('round', ascending: true)
+          .order('group_name', ascending: true)
+          .order('match_num', ascending: true)
+          .limit(QueryLimits.tournamentMatches);
+
+      if (!mounted) return;
+      final cached = _detailCache[tId];
+      if (cached != null) {
+        _detailCache[tId] = _TournamentDetailCache(
+          participants: cached.participants,
+          matches: mData,
+          status: cached.status,
+          tiers: cached.tiers,
+          eventRules: cached.eventRules,
+          at: DateTime.now(),
+        );
+      }
+      setState(() => _matches = mData);
+    } catch (e) {
+      debugPrint('[tournament] bg maintenance error: $e');
+    }
+  }
+
+  Widget _lazyTab(int index, Widget Function() builder) {
+    if (!_builtTabs.contains(index)) {
+      return const SizedBox.shrink();
+    }
+    return builder();
+  }
+
+  Widget _buildLoadingSkeleton() {
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      itemCount: 8,
+      itemBuilder: (_, i) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        height: i == 0 ? 120 : 64,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.white10),
+        ),
+      ),
+    );
   }
 
   bool get _hasEventRules => (_eventRules?.trim().isNotEmpty ?? false);
@@ -759,7 +940,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     if (_currentUserId == null) return;
     setState(() => _isLoading = true);
     try {
-      final err = await TournamentRegistrationService.registerTeam(
+      final result = await TournamentRegistrationService.registerTeam(
         tournamentId: widget.tournament['id'].toString(),
         userId: _currentUserId!,
         team: team,
@@ -768,18 +949,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         division: selectedDivision,
       );
       if (!mounted) return;
-      if (err != null) {
-        _showError(err);
+      if (!result.success) {
+        _showError(result.errorMessage ?? 'Nepavyko užsiregistruoti');
         setState(() => _isLoading = false);
         return;
       }
-      await PointsAwardService.awardXpAction(
-        context: context,
-        actionCode: 'tournament_registered',
-        customMessage: 'Turnyre užsiregistravai',
-      );
-      if (!mounted) return;
-      await _loadAllData();
+      await _onRegistrationSuccess(result);
     } catch (e) {
       _showError("Nepavyko užsiregistruoti: $e");
       if (mounted) setState(() => _isLoading = false);
@@ -805,7 +980,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         fallback: profile['email']?.toString() ?? 'Žaidėjas',
       );
 
-      final err = await TournamentRegistrationService.registerIndividual(
+      final result = await TournamentRegistrationService.registerIndividual(
         tournamentId: widget.tournament['id'].toString(),
         userId: _currentUserId!,
         displayName: displayName,
@@ -815,23 +990,127 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       );
 
       if (!mounted) return;
-      if (err != null) {
-        _showError(err);
+      if (!result.success) {
+        _showError(result.errorMessage ?? 'Nepavyko užsiregistruoti');
         setState(() => _isLoading = false);
         return;
       }
 
-      await PointsAwardService.awardXpAction(
-        context: context,
-        actionCode: 'tournament_registered',
-        customMessage: 'Turnyre užsiregistravai',
-      );
-      if (!mounted) return;
-      await _loadAllData();
+      await _onRegistrationSuccess(result);
     } catch (e) {
       _showError("Nepavyko užsiregistruoti: $e");
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _onRegistrationSuccess(TournamentRegistrationResult result) async {
+    if (!mounted) return;
+    if (result.needsPayment) {
+      setState(() => _isLoading = false);
+      await _loadAllData();
+      if (!mounted) return;
+      _showPaymentDialog(result.entryFee, result.tournamentName);
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Sėkmingai užsiregistravai'
+          '${result.tournamentName != null ? ': ${result.tournamentName}' : ''}',
+        ),
+        backgroundColor: Colors.green,
+      ),
+    );
+    await _loadAllData();
+  }
+
+  void _showPaymentDialog(num? entryFee, String? tournamentName) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Row(
+          children: [
+            Icon(LucideIcons.euro, color: Color(0xFFEF9F27)),
+            SizedBox(width: 8),
+            Text(
+              'MOKĖJIMAS',
+              style: TextStyle(
+                color: Color(0xFFEF9F27),
+                fontFamily: 'Anton',
+                letterSpacing: 2,
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Turnyras: ${tournamentName ?? '—'}',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Text(
+                  'Suma: ',
+                  style: TextStyle(color: Colors.white70),
+                ),
+                Text(
+                  '${entryFee ?? 0} €',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Registracija patvirtinta, bet dar reikia sumokėti.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF9F27).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFFEF9F27).withValues(alpha: 0.3),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(LucideIcons.info, color: Color(0xFFEF9F27), size: 14),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Sumokėti galima grynais organizatoriui vietoje',
+                      style: TextStyle(color: Color(0xFFEF9F27), fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Supratau',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _leaveTournament() async {
@@ -1179,13 +1458,31 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 
   Future<void> _finalizeMatch(Map<String, dynamic> match, String reason) async {
     try {
-      await TournamentEngine.finalizeMatchAndAdvance(
+      final result = await TournamentEngine.finalizeMatchAndAdvance(
         matchId: match['id'].toString(),
         completionNote: reason,
       );
-      _loadAllData();
+      if (!mounted) return;
+      if (result['success'] != true) {
+        _showError(result['message']?.toString() ?? 'Nepavyko baigti mačo');
+        return;
+      }
+      _patchLocalMatch(
+        match['id'].toString(),
+        winnerId: result['success'] == true ? match['winner_id']?.toString() : null,
+      );
+      if (result['stage_transition_ready'] == true) {
+        await _showTransitionPreviewDialog(
+          Map<String, dynamic>.from(result['transition_info'] as Map? ?? {}),
+        );
+      }
+      if (result['tournament_complete'] == true) {
+        _showTournamentCompleteDialog();
+      }
+      unawaited(_loadAllData());
     } catch (e) {
       debugPrint("Klaida finalizuojant: $e");
+      _showError(e.toString());
     }
   }
 
@@ -1196,16 +1493,288 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     String details,
   ) async {
     try {
-      await TournamentEngine.finalizeMatchAndAdvance(
+      final result = await TournamentEngine.finalizeMatchAndAdvance(
         matchId: match['id'].toString(),
         scoreP1: s1,
         scoreP2: s2,
         completionNote: 'Admin override',
         scoreStr: details,
+        adminOverride: true,
       );
-      _loadAllData();
+      if (!mounted) return;
+      if (result['success'] != true) {
+        _showError(result['message']?.toString() ?? 'Nepavyko išsaugoti');
+        return;
+      }
+      final winnerId = s1 > s2
+          ? match['player1_id']?.toString()
+          : (s2 > s1 ? match['player2_id']?.toString() : null);
+      _patchLocalMatch(
+        match['id'].toString(),
+        winnerId: winnerId,
+        scoreP1: s1,
+        scoreP2: s2,
+      );
+      if (result['stage_transition_ready'] == true) {
+        await _showTransitionPreviewDialog(
+          Map<String, dynamic>.from(result['transition_info'] as Map? ?? {}),
+        );
+      }
+      if (result['tournament_complete'] == true) {
+        _showTournamentCompleteDialog();
+      }
+      unawaited(_loadAllData());
     } catch (e) {
       _showError(e.toString());
+    }
+  }
+
+  void _patchLocalMatch(
+    String matchId, {
+    String? winnerId,
+    int? scoreP1,
+    int? scoreP2,
+  }) {
+    final idx = _matches.indexWhere((m) => m['id']?.toString() == matchId);
+    if (idx < 0) return;
+    final updated = Map<String, dynamic>.from(_matches[idx] as Map);
+    updated['status'] = 'completed';
+    if (winnerId != null) updated['winner_id'] = winnerId;
+    if (scoreP1 != null) updated['score_p1'] = scoreP1;
+    if (scoreP2 != null) updated['score_p2'] = scoreP2;
+    setState(() => _matches[idx] = updated);
+  }
+
+  void _showTournamentCompleteDialog() {
+    setState(() {
+      _forceShowResults = true;
+      _syncTabController(preferIndex: _resultsTabIndex);
+    });
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: Row(
+          children: [
+            const Icon(LucideIcons.trophy, color: Color(0xFFFFD700), size: 28),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'TURNYRAS BAIGTAS!',
+                style: GoogleFonts.bebasNeue(
+                  color: const Color(0xFFFFD700),
+                  fontSize: 22,
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Visi žaidžiami mačai baigti. Peržiūrėkite rezultatus arba baigkite turnyrą admin panelėje (RP/medaliai).',
+          style: TextStyle(color: Colors.white70, fontSize: 13),
+          textAlign: TextAlign.center,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Uždaryti',
+              style: TextStyle(color: Colors.white54),
+            ),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _tabController.animateTo(_resultsTabIndex);
+            },
+            icon: const Icon(LucideIcons.trophy, size: 16),
+            label: const Text('Rezultatai'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFFD700),
+              foregroundColor: Colors.black,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showTransitionPreviewDialog(Map<String, dynamic> info) async {
+    final qualified = (info['qualified'] as List?) ?? [];
+    final eliminated = (info['eliminated'] as List?) ?? [];
+    final stageName = info['stage_name']?.toString() ?? 'Etapas';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Row(
+          children: [
+            Icon(LucideIcons.gitBranch, color: Color(0xFFEF9F27)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'ETAPAS BAIGTAS',
+                style: TextStyle(
+                  color: Color(0xFFEF9F27),
+                  fontFamily: 'Anton',
+                  fontSize: 16,
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$stageName baigtas. Peržiūrėk kas keliauja toliau:',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '→ Į ATKRINTAMĄSIAS (${qualified.length})',
+                style: const TextStyle(
+                  color: Colors.green,
+                  fontFamily: 'Anton',
+                  fontSize: 11,
+                  letterSpacing: 1,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ...qualified.map((q) {
+                final row = q is Map
+                    ? Map<String, dynamic>.from(q)
+                    : <String, dynamic>{};
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        LucideIcons.checkCircle,
+                        color: Colors.green,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          row['name']?.toString() ??
+                              row['display_name']?.toString() ??
+                              '—',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      if (row['group'] != null)
+                        Text(
+                          row['group'].toString(),
+                          style: const TextStyle(
+                            color: Colors.white38,
+                            fontSize: 10,
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              }),
+              if (eliminated.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  '→ Į PAGUODOS (${eliminated.length})',
+                  style: const TextStyle(
+                    color: Colors.orange,
+                    fontFamily: 'Anton',
+                    fontSize: 11,
+                    letterSpacing: 1,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...eliminated.map((e) {
+                  final row = e is Map
+                      ? Map<String, dynamic>.from(e)
+                      : <String, dynamic>{};
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.arrowRight,
+                          color: Colors.orange,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            row['name']?.toString() ??
+                                row['display_name']?.toString() ??
+                                '—',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Vėliau',
+              style: TextStyle(color: Colors.white54),
+            ),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(LucideIcons.check, size: 16),
+            label: const Text('Sudėlioti poras'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF9F27),
+              foregroundColor: Colors.black,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final tournamentId =
+        info['tournament_id']?.toString() ?? widget.tournament['id'].toString();
+    final stageId = info['stage_id']?.toString();
+    if (stageId == null) {
+      _showError('Trūksta stage_id');
+      return;
+    }
+
+    try {
+      await TournamentEngine.transitionToPlayoffs(
+        tournamentId,
+        stageId,
+        qualified,
+        eliminated,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Poros sudėliotos! Playoff / paguoda paruošta.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      _showError('Klaida sudėliojant poras: $e');
     }
   }
 
@@ -1219,7 +1788,15 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final rpValue = widget.tournament['rp_value'] ?? 1000;
+    final rpValue = (() {
+      final stored =
+          int.tryParse(widget.tournament['rp_value']?.toString() ?? '0') ?? 0;
+      if (stored > 0) return stored;
+      return RpCalculator.recommendedPool(
+        int.tryParse(widget.tournament['max_participants']?.toString() ?? '') ??
+            16,
+      );
+    })();
     final palette = context.qortPalette;
 
     bool isLadder = widget.tournament['format'] == "Ladder (Piramidė)";
@@ -1292,6 +1869,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
             isLadder ? const Tab(text: "PIRAMIDĖ") : const Tab(text: "MEDIS"),
             const Tab(text: "MAČAI"),
             const Tab(text: "DALYVIAI"),
+            if (_showResultsTab) const Tab(text: "REZULTATAI"),
             const Tab(icon: Icon(LucideIcons.messageCircle, size: 18)),
           ],
         ),
@@ -1357,77 +1935,98 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         ),
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: QortModeColors.competition),
-            )
+          ? _buildLoadingSkeleton()
           : TabBarView(
               physics: const NeverScrollableScrollPhysics(),
               controller: _tabController,
               children: [
-                _buildInfoTab(),
-                StandingsTab(
-                  tournamentId: widget.tournament['id'].toString(),
-                  stages: _stages,
+                _lazyTab(0, _buildInfoTab),
+                _lazyTab(
+                  1,
+                  () => StandingsTab(
+                    tournamentId: widget.tournament['id'].toString(),
+                    stages: _stages,
+                  ),
                 ),
-                isLadder
-                    ? LadderTab(
-                        tournamentId: widget.tournament['id'].toString(),
-                        currentUserId: _currentUserId,
-                      )
-                    : TournamentBracketView(
-                        matches: _matches,
-                        participants: _participants,
-                        stages: _stages,
-                      ),
-                ScheduleTab(
-                  matches: _matches,
-                  participants: _participants,
-                  stages: _stages,
-                  currentUserId: _currentUserId,
-                  isAdmin: _isAdmin,
-                  venueType: widget.tournament['venue_type'] ?? "Aikštelė",
-                  schedulingType: schedulingType,
-                  onEnterScore: (m) =>
-                      _showScoreDialog(m, isAdminOverride: _isAdmin),
-                  onConfirmScore: (m) => _finalizeMatch(m, "Confirmed"),
-                  onDisputeScore: (m) async {
-                    final myId = _currentUserId;
-                    if (myId == null) return;
+                _lazyTab(
+                  2,
+                  () => isLadder
+                      ? LadderTab(
+                          tournamentId: widget.tournament['id'].toString(),
+                          currentUserId: _currentUserId,
+                        )
+                      : TournamentBracketView(
+                          matches: _matches,
+                          participants: _participants,
+                          stages: _stages,
+                        ),
+                ),
+                _lazyTab(
+                  3,
+                  () => ScheduleTab(
+                    matches: _matches,
+                    participants: _participants,
+                    stages: _stages,
+                    currentUserId: _currentUserId,
+                    isAdmin: _isAdmin,
+                    venueType: widget.tournament['venue_type'] ?? "Aikštelė",
+                    schedulingType: schedulingType,
+                    onEnterScore: (m) =>
+                        _showScoreDialog(m, isAdminOverride: _isAdmin),
+                    onConfirmScore: (m) => _finalizeMatch(m, "Confirmed"),
+                    onDisputeScore: (m) async {
+                      final myId = _currentUserId;
+                      if (myId == null) return;
 
-                    final oppId = m['player1_id'] == myId
-                        ? m['player2_id']
-                        : m['player1_id'];
-                    final reason = await showMatchDisputeDialog(
-                      context,
-                      opponentName: _findName(oppId),
-                    );
-                    if (reason == null || !mounted) return;
-
-                    try {
-                      await MatchDisputeService.submitDispute(
-                        matchId: m['id'].toString(),
-                        reason: reason,
-                        submittedByUserId: myId,
+                      final oppId = m['player1_id'] == myId
+                          ? m['player2_id']
+                          : m['player1_id'];
+                      final reason = await showMatchDisputeDialog(
+                        context,
+                        opponentName: _findName(oppId),
                       );
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Skundas išsiųstas organizatoriui'),
-                            backgroundColor: Colors.orange,
-                          ),
+                      if (reason == null || !mounted) return;
+
+                      try {
+                        await MatchDisputeService.submitDispute(
+                          matchId: m['id'].toString(),
+                          reason: reason,
+                          submittedByUserId: myId,
                         );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content:
+                                  Text('Skundas išsiųstas organizatoriui'),
+                              backgroundColor: Colors.orange,
+                            ),
+                          );
+                        }
+                        _loadAllData();
+                      } catch (e) {
+                        _showError('Nepavyko pateikti skundo: $e');
                       }
-                      _loadAllData();
-                    } catch (e) {
-                      _showError('Nepavyko pateikti skundo: $e');
-                    }
-                  },
-                  onMatchesActivated: _loadAllData,
+                    },
+                    onMatchesActivated: _loadAllData,
+                  ),
                 ),
-                _buildParticipantsTab(),
-                TournamentChatTab(
-                  tournamentId: widget.tournament['id'].toString(),
-                  isAdmin: _isAdmin,
+                _lazyTab(4, _buildParticipantsTab),
+                if (_showResultsTab)
+                  _lazyTab(
+                    5,
+                    () => ResultsTab(
+                      tournamentId: widget.tournament['id'].toString(),
+                      tournamentName:
+                          widget.tournament['name']?.toString() ?? 'Turnyras',
+                      sport: widget.tournament['sport']?.toString() ?? '',
+                    ),
+                  ),
+                _lazyTab(
+                  _showResultsTab ? 6 : 5,
+                  () => TournamentChatTab(
+                    tournamentId: widget.tournament['id'].toString(),
+                    isAdmin: _isAdmin,
+                  ),
                 ),
               ],
             ),
@@ -1905,4 +2504,22 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       },
     );
   }
+}
+
+class _TournamentDetailCache {
+  final List<dynamic> participants;
+  final List<dynamic> matches;
+  final String? status;
+  final List<PricingTier> tiers;
+  final String? eventRules;
+  final DateTime at;
+
+  _TournamentDetailCache({
+    required this.participants,
+    required this.matches,
+    required this.status,
+    required this.tiers,
+    required this.eventRules,
+    required this.at,
+  });
 }

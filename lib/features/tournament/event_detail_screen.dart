@@ -245,6 +245,9 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     try {
       final client = Supabase.instance.client;
       final eventId = widget.event['id'];
+      debugPrint('[event] _loadEvent start eventId=$eventId '
+          'widget.event.keys=${widget.event.keys.toList()}');
+
       final fresh = await client
           .from('events')
           .select(
@@ -253,7 +256,26 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
           .eq('id', eventId)
           .single();
 
-      final tournaments = (fresh['tournaments'] as List?) ?? const [];
+      final tournamentsRaw = fresh['tournaments'];
+      debugPrint(
+        '[event] tournaments type=${tournamentsRaw.runtimeType} '
+        'isNull=${tournamentsRaw == null}',
+      );
+
+      final tournaments = (tournamentsRaw as List?) ?? const [];
+      debugPrint('[event] tournaments count: ${tournaments.length}');
+      debugPrint('[event] tournaments raw: $tournaments');
+      for (var i = 0; i < tournaments.length; i++) {
+        final t = tournaments[i];
+        debugPrint(
+          '[event] tournament[$i] type=${t.runtimeType} '
+          'id=${t is Map ? t['id'] : null} '
+          'status=${t is Map ? t['status'] : null} '
+          'name=${t is Map ? t['name'] : null} '
+          'divisions=${t is Map ? t['divisions'] : null}',
+        );
+      }
+
       final sponsorsRaw = (fresh['event_sponsors'] as List?) ?? const [];
       final sponsors = sponsorsRaw
           .whereType<Map>()
@@ -262,12 +284,19 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
 
       if (mounted) {
         final eventMap = Map<String, dynamic>.from(fresh as Map);
+        // Nėra .where / status filtro — tik kopija + sort pagal lygį.
         final sortedDivisions = List<dynamic>.from(tournaments);
         _sortDivisionsByLevel(
           sortedDivisions,
           eventMap['name']?.toString() ?? '',
         );
-        final tiersFromDb = PricingTierService.parseList(eventMap['pricing_tiers']);
+        debugPrint(
+          '[event] sortedDivisions count: ${sortedDivisions.length}',
+        );
+        debugPrint('[event] sortedDivisions: $sortedDivisions');
+
+        final tiersFromDb =
+            PricingTierService.parseList(eventMap['pricing_tiers']);
         final tiers = tiersFromDb.isNotEmpty
             ? tiersFromDb
             : PricingTierService.resolveForEvent(eventMap);
@@ -279,9 +308,14 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
           _pricingTiers = tiers;
           _isLoading = false;
         });
+        debugPrint(
+          '[event] setState done _divisions.length=${_divisions.length}',
+        );
       }
-    } catch (e) {
-      debugPrint("Klaida: $e");
+    } catch (e, st) {
+      // Jei select meta — _divisions lieka [] → "Kategorijų dar nėra."
+      debugPrint('[event] _loadEvent ERROR: $e');
+      debugPrint('[event] _loadEvent STACK: $st');
       if (mounted) setState(() => _isLoading = false);
     }
   }

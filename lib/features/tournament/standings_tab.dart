@@ -89,10 +89,13 @@ class _StandingsTabState extends State<StandingsTab> {
 
       if (tData != null) isAdmin = tData['owner_id'] == currentUserId;
 
-      var currentStageData = widget.stages.firstWhere(
-        (s) => s['id'] == _selectedStageId,
-        orElse: () => null,
-      );
+      Map<String, dynamic>? currentStageData;
+      for (final s in widget.stages) {
+        if (s is Map && s['id']?.toString() == _selectedStageId) {
+          currentStageData = Map<String, dynamic>.from(s);
+          break;
+        }
+      }
       if (currentStageData != null) {
         winPts =
             int.tryParse(
@@ -113,9 +116,7 @@ class _StandingsTabState extends State<StandingsTab> {
       }
 
       final advancingCount = _advancingCountForStage(
-        currentStageData != null
-            ? Map<String, dynamic>.from(currentStageData)
-            : _currentStageConfig(),
+        currentStageData ?? _currentStageConfig(),
       );
 
       final matches = await client

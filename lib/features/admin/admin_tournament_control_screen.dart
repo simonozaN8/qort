@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:math';
+import 'dart:math' show max;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
@@ -17,7 +18,9 @@ import '../../core/constants/query_limits.dart';
 import '../../core/services/event_lifecycle_service.dart';
 import '../../core/services/event_sponsor_service.dart';
 import '../../core/services/pricing_tier_service.dart';
+import '../../core/services/tournament_registration_service.dart';
 import '../../core/utils/datetime_utils.dart';
+import '../../core/utils/tournament_stage_order.dart';
 import '../../core/widgets/pricing_tier_display.dart' show formatPricingTierDate;
 import 'package:intl/intl.dart';
 import '../tournament/tournament_detail_screen.dart';
@@ -193,13 +196,6 @@ class _AdminTournamentControlScreenState
     } catch (e) {
       debugPrint('Klaida kraunant super admin statusą: $e');
     }
-  }
-
-  String _generateUuid() {
-    final r = Random();
-    String h(int l) =>
-        List.generate(l, (_) => r.nextInt(16).toRadixString(16)).join();
-    return '${h(8)}-${h(4)}-4${h(3)}-a${h(3)}-${h(12)}';
   }
 
   Map<String, dynamic> _createDefaultStage(int index, String division) {
@@ -896,21 +892,24 @@ class _AdminTournamentControlScreenState
                 ? List.from(tData['stages_config'])
                 : [tData['stages_config']];
             if (loadedStages.isNotEmpty) {
-              _stages = loadedStages.asMap().entries.map((e) {
-                var stageMap = Map<String, dynamic>.from(e.value);
-                if (stageMap['id'] == null) {
-                  stageMap['id'] =
-                      'stage_${DateTime.now().millisecondsSinceEpoch}_${e.key}';
-                }
-                if (stageMap['advance_to'] == null) {
-                  stageMap['advance_to'] = 'none';
-                }
-                if (stageMap['drop_to'] == null) stageMap['drop_to'] = 'none';
-                if (stageMap['division'] == null) {
-                  stageMap['division'] = _tournamentDivisions.first;
-                }
-                return stageMap;
-              }).toList();
+              _stages = TournamentStageOrder.sortedForDisplay(
+                loadedStages.asMap().entries.map((e) {
+                  var stageMap = Map<String, dynamic>.from(e.value);
+                  if (stageMap['id'] == null) {
+                    stageMap['id'] =
+                        'stage_${DateTime.now().millisecondsSinceEpoch}_${e.key}';
+                  }
+                  if (stageMap['advance_to'] == null) {
+                    stageMap['advance_to'] = 'none';
+                  }
+                  if (stageMap['drop_to'] == null) stageMap['drop_to'] = 'none';
+                  if (stageMap['division'] == null) {
+                    stageMap['division'] = _tournamentDivisions.first;
+                  }
+                  _normalizeStageCalendarDates(stageMap);
+                  return stageMap;
+                }).toList(),
+              );
             } else {
               _stages = [];
             }
@@ -933,35 +932,288 @@ class _AdminTournamentControlScreenState
     }
   }
 
-  Future<void> _generateBots() async {
-    setState(() => _isLoading = true);
-    try {
-      List<Map<String, dynamic>> bots = [];
-      int count = 1;
+  Future<void> _generateBots([int count = 8]) async {
+    if (!_isSuperAdmin) {
+      _showError('Tik super admin gali generuoti botus.');
+      return;
+    }
 
-      for (String div in _tournamentDivisions) {
-        for (int i = 0; i < 12; i++) {
-          // Sugeneruojame 12 botų rimtam testui
-          bots.add({
-            'tournament_id': widget.tournament['id'],
-            'user_id': _generateUuid(),
-            'team_name': 'Test Botas $count ($div)',
-            'division': div,
-            'status': 'active',
-          });
-          count++;
+    setState(() => _isLoading = true);
+    final tournamentId = widget.tournament['id'].toString();
+    String? division =
+        _tournamentDivisions.isNotEmpty ? _tournamentDivisions.first : null;
+
+    try {
+      var result = await Supabase.instance.client.rpc(
+        'join_bots_to_tournament',
+        params: {
+          'p_tournament_id': tournamentId,
+          'p_bot_count': count,
+          'p_division': division,
+        },
+      );
+
+      var data = Map<String, dynamic>.from(result as Map);
+      var joined = (data['joined'] as num?)?.toInt() ?? 0;
+
+      if (data['success'] == true &&
+          data['warning']?.toString() == 'insufficient_bots_in_pool' &&
+          joined < count) {
+        final needed = count - joined;
+        await Supabase.instance.client.rpc(
+          'create_test_bots',
+          params: {'p_count': needed.clamp(1, 32)},
+        );
+        result = await Supabase.instance.client.rpc(
+          'join_bots_to_tournament',
+          params: {
+            'p_tournament_id': tournamentId,
+            'p_bot_count': needed,
+            'p_division': division,
+          },
+        );
+        data = Map<String, dynamic>.from(result as Map);
+        joined += (data['joined'] as num?)?.toInt() ?? 0;
+      }
+
+      if (data['success'] == true || joined > 0) {
+        _showSuccess('Pridėta botų: $joined (prašyta $count)');
+        _loadData();
+      } else {
+        _showError('Klaida: ${data['error'] ?? 'unknown'}');
+        setState(() => _isLoading = false);
+      }
+    } catch (e) {
+      _showError('Nepavyko sukurti botų: $e');
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _autoPlayAll() async {
+    if (!_isSuperAdmin) {
+      _showError('Tik super admin.');
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    final tournamentId = widget.tournament['id'].toString();
+    var totalPlayed = 0;
+
+    try {
+      for (var i = 0; i < 20; i++) {
+        final result = await Supabase.instance.client.rpc(
+          'auto_play_tournament_matches',
+          params: {'p_tournament_id': tournamentId},
+        );
+        final data = Map<String, dynamic>.from(result as Map);
+        if (data['success'] != true) {
+          _showError('Auto-play: ${data['error']}');
+          setState(() => _isLoading = false);
+          return;
+        }
+        final played = (data['played'] as num?)?.toInt() ?? 0;
+        totalPlayed += played;
+
+        await TournamentEngine.reconcileBracketAdvances(tournamentId);
+
+        if (played == 0) break;
+      }
+
+      _showSuccess('Auto žaista mačų: $totalPlayed (+ bracket advance)');
+
+      // Po auto-play: ar koks etapas baigtas ir reikia PERDUOTI?
+      for (final stage in _stages) {
+        final stageId = stage['id']?.toString();
+        if (stageId == null) continue;
+        final advance = stage['advance_to']?.toString();
+        final drop = stage['drop_to']?.toString();
+        final hasRoute = (advance != null &&
+                advance.isNotEmpty &&
+                advance != 'none' &&
+                advance != 'later') ||
+            (drop != null &&
+                drop.isNotEmpty &&
+                drop != 'none' &&
+                drop != 'later');
+        if (!hasRoute) continue;
+
+        final info = await TournamentEngine.checkStageCompletion({
+          'tournament_id': tournamentId,
+          'stage': stageId,
+        });
+        if (info['needs_transition'] == true) {
+          setState(() => _isLoading = false);
+          _showPlayoffPreviewDialog(
+            stageId,
+            stage['name']?.toString() ?? 'Etapas',
+          );
+          return;
         }
       }
 
-      await Supabase.instance.client
-          .from('tournament_participants')
-          .insert(bots);
-      _showSuccess("Sėkmingai sugeneruota ${bots.length} testinių žaidėjų!");
       _loadData();
     } catch (e) {
-      _showError("Nepavyko sukurti botų. Klaida: $e");
+      _showError('Auto-play klaida: $e');
       setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _finishTournamentWithAwards() async {
+    if (!_isSuperAdmin) {
+      _showError('Tik super admin.');
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text(
+          'Baigti turnyrą?',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'Bus paskirstyti RP/XP, final_place ir medaliai. Atšaukti nebus galima.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Atšaukti'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Baigti',
+              style: TextStyle(color: Colors.orange),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    setState(() => _isLoading = true);
+    final tournamentId = widget.tournament['id'].toString();
+
+    try {
+      // Pilnas RP/XP + final_place (medal trigger ant final_place)
+      await TournamentEngine.distributePointsAndCloseTournament(tournamentId);
+
+      // Achievement unlock top 1–3 (fone — neblokuoja UI)
+      unawaited(() async {
+        try {
+          final tops = await Supabase.instance.client
+              .from('tournament_participants')
+              .select('user_id, final_place')
+              .eq('tournament_id', tournamentId)
+              .lte('final_place', 3);
+          for (final raw in (tops as List)) {
+            final uid = raw['user_id']?.toString();
+            if (uid == null) continue;
+            unawaited(
+              Supabase.instance.client.rpc(
+                'check_user_achievements',
+                params: {'p_user_id': uid},
+              ),
+            );
+          }
+        } catch (e) {
+          debugPrint('achievement check after finish: $e');
+        }
+      }());
+
+      _showSuccess('Turnyras baigtas. RP/XP ir medaliai paskirstyti.');
+      _loadData();
+    } catch (e) {
+      _showError('Nepavyko baigti: $e');
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Widget _buildSuperAdminBotsPanel() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.05),
+        border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.shield, color: Colors.orange, size: 16),
+              SizedBox(width: 8),
+              Text(
+                'SUPER ADMIN — BOTAI',
+                style: TextStyle(
+                  color: Colors.orange,
+                  fontFamily: 'Anton',
+                  fontSize: 12,
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('Botai:', style: TextStyle(color: Colors.white70)),
+              ...[4, 8, 16, 32].map(
+                (n) => OutlinedButton(
+                  onPressed: _isLoading ? null : () => _generateBots(n),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.orange,
+                    side: BorderSide(
+                      color: Colors.orange.withValues(alpha: 0.5),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  child: Text('+$n'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _isLoading ? null : _autoPlayAll,
+                  icon: const Icon(LucideIcons.zap, size: 16),
+                  label: const Text('Auto žaisti'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange,
+                    foregroundColor: Colors.black,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _isLoading ? null : _finishTournamentWithAwards,
+                  icon: const Icon(LucideIcons.flag, size: 16),
+                  label: const Text('Baigti'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.black,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   void _goToMatches() {
@@ -997,7 +1249,14 @@ class _AdminTournamentControlScreenState
 
       await Supabase.instance.client
           .from('tournaments')
-          .update({'stages_config': _stages, 'venue_type': finalVenueType})
+          .update({
+            'stages_config': _stages.map((s) {
+              final copy = Map<String, dynamic>.from(s);
+              _normalizeStageCalendarDates(copy);
+              return copy;
+            }).toList(),
+            'venue_type': finalVenueType,
+          })
           .eq('id', widget.tournament['id']);
 
       _showSuccess("Nustatymai sėkmingai išsaugoti!");
@@ -1256,15 +1515,28 @@ class _AdminTournamentControlScreenState
               : "Žaidėjas atžymėtas kaip atvykęs!",
         );
       } else if (action == 'toggle_payment') {
-        await Supabase.instance.client
-            .from('tournament_participants')
-            .update({'payment_status': isPaidCash ? 'pending' : 'paid_cash'})
-            .eq('id', pId);
-        _showSuccess(
-          isPaidCash
-              ? "Mokėjimas atšauktas."
-              : "Pažymėta, kad sumokėjo grynais!",
-        );
+        if (isPaidCash) {
+          await Supabase.instance.client
+              .from('tournament_participants')
+              .update({
+                'payment_status': 'pending',
+                'paid_at': null,
+                'paid_by': null,
+              })
+              .eq('id', pId);
+          _showSuccess("Mokėjimas atšauktas.");
+        } else {
+          final result = await TournamentRegistrationService.markPaymentAsPaid(
+            participantId: pId,
+            paymentMethod: 'cash',
+          );
+          if (!result.success) {
+            _showError(result.errorMessage ?? 'Nepavyko pažymėti mokėjimo');
+            setState(() => _isLoading = false);
+            return;
+          }
+          _showSuccess("Pažymėta, kad sumokėjo grynais!");
+        }
       }
       _loadData();
     } catch (e) {
@@ -1547,15 +1819,29 @@ class _AdminTournamentControlScreenState
               Navigator.pop(ctx);
               setState(() => _isLoading = true);
               try {
-                await TournamentEngine.finalizeMatchAndAdvance(
+                final result = await TournamentEngine.finalizeMatchAndAdvance(
                   matchId: match['id'].toString(),
                   scoreP1: s1,
                   scoreP2: s2,
                   completionNote: 'Admin dispute resolution',
                   scoreStr: '$s1:$s2 (Admin išspręsta)',
+                  adminOverride: true,
                 );
 
+                if (result['success'] != true) {
+                  _showError(
+                    result['message']?.toString() ?? 'Nepavyko išspręsti',
+                  );
+                  setState(() => _isLoading = false);
+                  return;
+                }
+
                 _showSuccess("Ginčas išspręstas!");
+                if (result['stage_transition_ready'] == true) {
+                  _showSuccess(
+                    'Etapas baigtas — naudok „BAIGTI → PERDUOTI TOLIAU“ poroms.',
+                  );
+                }
                 _loadData();
               } catch (e) {
                 _showError("Klaida: $e");
@@ -1818,10 +2104,16 @@ class _AdminTournamentControlScreenState
     }
   }
 
+  /// Etapo datos — tik kalendorinė diena (YYYY-MM-DD), be UTC shift.
+  void _normalizeStageCalendarDates(Map<String, dynamic> stage) {
+    for (final key in ['start_date', 'end_date']) {
+      final parsed = DateTimeUtils.parseDateOnly(stage[key]);
+      stage[key] = parsed != null ? DateTimeUtils.toDateOnly(parsed) : null;
+    }
+  }
+
   Future<void> _selectStageDate(int stageIndex, String field) async {
-    DateTime? current = _stages[stageIndex][field] != null
-        ? DateTime.parse(_stages[stageIndex][field])
-        : null;
+    final current = DateTimeUtils.parseDateOnly(_stages[stageIndex][field]);
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: current ?? DateTime.now(),
@@ -1830,7 +2122,8 @@ class _AdminTournamentControlScreenState
     );
     if (picked != null && mounted) {
       setState(() {
-        _stages[stageIndex][field] = DateTimeUtils.toIsoUtc(picked);
+        // Tik YYYY-MM-DD — be toUtc() (kitaip LT 14d → UTC 13d)
+        _stages[stageIndex][field] = DateTimeUtils.toDateOnly(picked);
       });
     }
   }
@@ -3658,15 +3951,18 @@ class _AdminTournamentControlScreenState
         if (_isSuperAdmin) ...[
           _buildEventLifecycleSection(),
           const SizedBox(height: 20),
+          _buildSuperAdminBotsPanel(),
+          const SizedBox(height: 20),
         ],
 
-        _btn(
-          "🤖 GENERUOTI BOTUS TESTAVIMUI",
-          LucideIcons.bot,
-          Colors.greenAccent,
-          _generateBots,
-        ),
-        const SizedBox(height: 15),
+        if (!_isSuperAdmin)
+          _btn(
+            "🤖 GENERUOTI BOTUS TESTAVIMUI",
+            LucideIcons.bot,
+            Colors.greenAccent,
+            () => _showError('Botų generavimas — tik super admin.'),
+          ),
+        if (!_isSuperAdmin) const SizedBox(height: 15),
         _btn(
           "📢 MASINIS PRANEŠIMAS VISIEMS",
           LucideIcons.mic,
@@ -3894,6 +4190,8 @@ class _AdminTournamentControlScreenState
                           participant['payment_status'] == 'paid_cash';
                       bool isPaidOnline =
                           participant['payment_status'] == 'paid_online';
+                      bool isUnpaid =
+                          participant['payment_status'] == 'pending';
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         decoration: BoxDecoration(
@@ -3935,12 +4233,36 @@ class _AdminTournamentControlScreenState
                                     size: 14,
                                   ),
                                 ),
+                              if (isUnpaid)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange.withValues(alpha: 0.2),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(
+                                      color:
+                                          Colors.orange.withValues(alpha: 0.5),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'NEAPMOKĖTA',
+                                    style: TextStyle(
+                                      color: Colors.orange,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           subtitle: Text(
                             (isGlobalInjured || isLocalInjured)
                                 ? "Traumuotas (W/O aktyvus)"
-                                : "Atvyko: ${isCheckedIn ? 'TAIP' : 'NE'} • Apmokėjimas: ${isPaidOnline ? 'BANKU' : (isPaidCash ? 'GRYNAIS' : 'LAUKIA')}",
+                                : "Atvyko: ${isCheckedIn ? 'TAIP' : 'NE'} • Apmokėjimas: ${isPaidOnline ? 'BANKU' : (isPaidCash ? 'GRYNAIS' : (isUnpaid ? 'NEAPMOKĖTA' : '—'))}",
                             style: TextStyle(
                               color: (isGlobalInjured || isLocalInjured)
                                   ? Colors.red
@@ -4217,8 +4539,9 @@ class _AdminTournamentControlScreenState
                               ),
                               label: Text(
                                 stage['start_date'] != null
-                                    ? DateFormat('yyyy-MM-dd').format(
-                                        DateTime.parse(stage['start_date']),
+                                    ? DateTimeUtils.formatDateOnly(
+                                        stage['start_date'],
+                                        fallback: 'Pradžia',
                                       )
                                     : "Pradžia",
                                 style: const TextStyle(
@@ -4246,8 +4569,9 @@ class _AdminTournamentControlScreenState
                               ),
                               label: Text(
                                 stage['end_date'] != null
-                                    ? DateFormat('yyyy-MM-dd').format(
-                                        DateTime.parse(stage['end_date']),
+                                    ? DateTimeUtils.formatDateOnly(
+                                        stage['end_date'],
+                                        fallback: 'Pabaiga',
                                       )
                                     : "Pabaiga",
                                 style: const TextStyle(
@@ -5821,9 +6145,17 @@ class _AddStageWizardSheetState extends State<_AddStageWizardSheet> {
   }
 
   void _confirmAdd() {
+    // Parent (pvz. grupės) PIRMAS, child etapai po jo — ne atvirkščiai.
+    final children = _pendingChildStages
+        .map((s) => Map<String, dynamic>.from(s))
+        .toList();
+    children.sort(
+      (a, b) => TournamentStageOrder.formatRank(a)
+          .compareTo(TournamentStageOrder.formatRank(b)),
+    );
     final stages = [
-      ..._pendingChildStages.map((s) => Map<String, dynamic>.from(s)),
       Map<String, dynamic>.from(_draft),
+      ...children,
     ];
     Navigator.pop(context, stages);
   }

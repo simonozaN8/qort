@@ -177,12 +177,29 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _confirmScore(Map<String, dynamic> match) async {
     setState(() => _isLoading = true);
     try {
-      await TournamentEngine.finalizeMatchAndAdvance(
+      final result = await TournamentEngine.finalizeMatchAndAdvance(
         matchId: match['id'].toString(),
         completionNote: 'Confirmed by opponent',
       );
 
+      if (result['success'] != true) {
+        _showError(result['message']?.toString() ?? 'Nepavyko patvirtinti');
+        return;
+      }
+
       _showSuccess("Mačas baigtas ir patvirtintas!");
+      if (result['stage_transition_ready'] == true && mounted) {
+        // Transition preview gyvena turnyro detail — čia tik informuojam
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Etapas baigtas — atidaryk turnyrą ir sudėliok poras (arba Admin → PERDUOTI).',
+            ),
+            backgroundColor: Color(0xFFEF9F27),
+            duration: Duration(seconds: 5),
+          ),
+        );
+      }
       _loadDashboardData();
     } catch (e) {
       _showError("Klaida: $e");
