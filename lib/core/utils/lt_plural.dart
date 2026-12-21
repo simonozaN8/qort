@@ -1,0 +1,9 @@
+/// Lietuviška daugiskaita prie skaičiaus.
+/// pvz. ltPlural(n, 'turnyras', 'turnyrai', 'turnyrų')
+String ltPlural(int n, String singular, String plural, String genitive) {
+  if (n % 10 == 1 && n % 100 != 11) return singular; // 1, 21, 31...
+  if (n % 10 == 0 || (n % 100 >= 11 && n % 100 <= 19)) {
+    return genitive; // 0, 10–19, 20, 30...
+  }
+  return plural; // 2–9, 22–29...
+}

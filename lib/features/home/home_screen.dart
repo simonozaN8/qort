@@ -7,12 +7,14 @@ import '../../core/constants/query_limits.dart';
 import '../../core/constants/match_constants.dart';
 import '../../core/services/match_dispute_service.dart';
 import '../../core/utils/datetime_utils.dart';
+import '../../core/utils/lt_plural.dart';
 import '../../core/widgets/match_dispute_dialog.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/services/home_dashboard_service.dart';
 import '../../core/services/open_events_service.dart';
+import '../../core/services/user_stats_service.dart';
 import 'home_discover_section.dart';
 import 'home_live_widgets.dart';
 import 'home_proposal_dialog.dart';
@@ -51,6 +53,11 @@ class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _discoverEvents = [];
   int _blitzPoints = 0;
   int _userXp = 0;
+  int _xpToday = 0;
+  String? _topSportName;
+  int? _topSportRp;
+  int? _topSportPosition;
+  int? _topSportTotal;
 
   bool get _isPersonalDashboardEmpty =>
       !_isLoading &&
@@ -96,22 +103,56 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           : Future<List<dynamic>>.value(const []);
 
-      final blitzFuture = widget.currentMode == AppMode.blitz
-          ? Supabase.instance.client
-              .from('profiles')
-              .select('blitz_points, xp')
-              .eq('id', _currentUserId!)
+      final client = Supabase.instance.client;
+      final overviewFuture = Future.wait<dynamic>([
+        client
+            .from('profiles')
+            .select('blitz_points, xp')
+            .eq('id', _currentUserId!)
+            .maybeSingle(),
+        UserStatsService.getXpToday(_currentUserId!),
+        if (widget.currentMode == AppMode.competition)
+          client
+              .from('user_sports')
+              .select('sport, official_rp')
+              .eq('user_id', _currentUserId!)
+              .order('official_rp', ascending: false)
+              .limit(1)
               .maybeSingle()
-          : Future<Map<String, dynamic>?>.value(null);
+        else
+          Future<Map<String, dynamic>?>.value(null),
+      ]);
 
       final results = await Future.wait([
         dashboardFuture,
         discoverFuture,
-        blitzFuture,
+        overviewFuture,
       ]);
       final data = results[0] as HomeDashboardData;
       final discover = results[1] as List<dynamic>;
-      final blitzProf = results[2] as Map<String, dynamic>?;
+      final overview = results[2] as List<dynamic>;
+      final prof = overview[0] as Map<String, dynamic>?;
+      final xpToday = overview[1] as int;
+      final topSportRow = overview[2] as Map<String, dynamic>?;
+
+      int? rpPos;
+      int? rpTotal;
+      final sportName = topSportRow?['sport']?.toString();
+      if (sportName != null && sportName.isNotEmpty) {
+        try {
+          final pos = await client.rpc('get_user_position', params: {
+            'p_user_id': _currentUserId!,
+            'p_metric_type': 'rp',
+            'p_sport': sportName,
+            'p_scope': 'country',
+            'p_scope_value': 'Lietuva',
+          });
+          if (pos is Map) {
+            rpPos = (pos['position'] as num?)?.toInt();
+            rpTotal = (pos['total'] as num?)?.toInt();
+          }
+        } catch (_) {}
+      }
 
       HomeDashboardData.enrichTournamentProgress(
         myTournaments: data.myTournaments,
@@ -125,8 +166,13 @@ class _HomeScreenState extends State<HomeScreen> {
           _incomingProposals = data.incomingProposals;
           _unscheduledMatches = data.unscheduledMatches;
           _discoverEvents = discover;
-          _blitzPoints = (blitzProf?['blitz_points'] as num?)?.toInt() ?? 0;
-          _userXp = (blitzProf?['xp'] as num?)?.toInt() ?? 0;
+          _blitzPoints = (prof?['blitz_points'] as num?)?.toInt() ?? 0;
+          _userXp = (prof?['xp'] as num?)?.toInt() ?? 0;
+          _xpToday = xpToday;
+          _topSportName = sportName;
+          _topSportRp = (topSportRow?['official_rp'] as num?)?.toInt();
+          _topSportPosition = rpPos;
+          _topSportTotal = rpTotal;
           _isLoading = false;
         });
       }
@@ -693,6 +739,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ]
           : [
+              _buildOverviewSection(
+                context,
+                accent: const Color(0xFF3B82F6),
+              ),
               _homeSummaryStrip(context),
               const SizedBox(height: 20),
               if (_incomingProposals.isNotEmpty ||
@@ -1355,6 +1405,11 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       accentColor: const Color(0xFF16C56E),
       children: [
+        if (!_isLoading)
+          _buildOverviewSection(
+            context,
+            accent: const Color(0xFF16C56E),
+          ),
         _sectionTitle("TAVO SPARINGŲ STATISTIKA"),
         const SizedBox(height: 10),
         Row(
@@ -1482,30 +1537,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const Center(child: CircularProgressIndicator(color: accent)),
             ]
           : [
-              _sectionHeader('Apžvalga', accent: accent),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _blitzStatCard(
-                      p,
-                      label: 'Blitz taškai',
-                      value: '$_blitzPoints',
-                      color: accent,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _blitzStatCard(
-                      p,
-                      label: 'XP',
-                      value: '$_userXp',
-                      color: p.textPrimary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
+              _buildOverviewSection(context, accent: accent),
               _sectionHeader('Veiksmai', accent: accent),
               const SizedBox(height: 10),
               _accentSurfaceCard(
@@ -1550,11 +1582,75 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _blitzStatCard(
+  String _formatXpDisplay(int total, int today) {
+    if (today <= 0) return '$total';
+    return '$total ↑+$today šiandien';
+  }
+
+  Widget _buildOverviewSection(BuildContext context, {required Color accent}) {
+    final p = context.qortPalette;
+    final showRp = widget.currentMode == AppMode.competition &&
+        _topSportName != null &&
+        _topSportRp != null;
+    final showBp = widget.currentMode == AppMode.blitz;
+    final xpValue = _formatXpDisplay(_userXp, _xpToday);
+    final xpColor = _xpToday > 0 ? p.success : p.textPrimary;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionHeader('Apžvalga', accent: accent),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            if (showRp) ...[
+              Expanded(
+                child: _overviewStatCard(
+                  p,
+                  label: 'RP · $_topSportName',
+                  value: '$_topSportRp',
+                  subtitle: (_topSportPosition != null &&
+                          _topSportTotal != null &&
+                          _topSportTotal! > 0)
+                      ? '#$_topSportPosition iš $_topSportTotal'
+                      : null,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            if (showBp) ...[
+              Expanded(
+                child: _overviewStatCard(
+                  p,
+                  label: 'Blitz taškai',
+                  value: '$_blitzPoints',
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: _overviewStatCard(
+                p,
+                label: 'XP',
+                value: xpValue,
+                color: xpColor,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _overviewStatCard(
     QortPalette p, {
     required String label,
     required String value,
     required Color color,
+    String? subtitle,
   }) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1567,16 +1663,6 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            value,
-            style: GoogleFonts.inter(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              color: color,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
             label.toUpperCase(),
             style: TextStyle(
               color: p.textSecondary,
@@ -1585,6 +1671,27 @@ class _HomeScreenState extends State<HomeScreen> {
               letterSpacing: 0.5,
             ),
           ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: GoogleFonts.inter(
+              fontSize: 28,
+              fontWeight: FontWeight.w700,
+              color: color,
+              height: 1,
+            ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1670,7 +1777,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Expanded(
           child: _summaryChip(
             context: context,
-            label: 'Veiksmai',
+            label: ltPlural(actionCount, 'Veiksmas', 'Veiksmai', 'Veiksmų'),
             value: actionCount,
             color: Colors.orange,
             highlight: actionCount > 0,
@@ -1680,7 +1787,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Expanded(
           child: _summaryChip(
             context: context,
-            label: 'Mačai',
+            label: ltPlural(matchCount, 'Mačas', 'Mačai', 'Mačų'),
             value: matchCount,
             color: const Color(0xFF3B82F6),
             highlight: matchCount > 0,
@@ -1690,7 +1797,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Expanded(
           child: _summaryChip(
             context: context,
-            label: 'Turnyrai',
+            label: ltPlural(tourneyCount, 'Turnyras', 'Turnyrai', 'Turnyrų'),
             value: tourneyCount,
             color: const Color(0xFF22C55E),
             highlight: tourneyCount > 0,

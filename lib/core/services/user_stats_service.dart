@@ -379,6 +379,26 @@ class UserStatsService {
     return _ledgerHistory(userId, 'xp');
   }
 
+  /// XP už šiandien (nuo vietinio vidurnakčio) iš `points_ledger`.
+  static Future<int> getXpToday(String userId) async {
+    final now = DateTime.now();
+    final localMidnight = DateTime(now.year, now.month, now.day);
+    final sinceUtc = localMidnight.toUtc().toIso8601String();
+
+    final rows = await _client
+        .from('points_ledger')
+        .select('amount')
+        .eq('user_id', userId)
+        .eq('point_type', 'xp')
+        .gte('created_at', sinceUtc);
+
+    var total = 0;
+    for (final r in rows as List) {
+      total += (r['amount'] as num?)?.toInt() ?? 0;
+    }
+    return total;
+  }
+
   /// BP istorija iš `points_ledger`. Optional [sport] filtras.
   static Future<List<Map<String, dynamic>>> getBpHistory(
     String userId, {

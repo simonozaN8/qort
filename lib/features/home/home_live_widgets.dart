@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../../core/constants/app_shell_layout.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/utils/lt_plural.dart';
 import '../../core/widgets/qort_ambient_background.dart';
 import '../../core/widgets/qort_hero_banner.dart';
 import '../profile/user_model.dart';
@@ -291,7 +292,7 @@ _HeroCopy _copyForMode(
         'TRENIRUOTĖS',
         isNewUser ? 'Pradėk nuo\natviro mačo' : 'Rask varžovą\nsavo lygiu',
         matches > 0
-            ? '$matches suderinti mačai • atviri skelbimai'
+            ? '$matches suderinti ${ltPlural(matches, 'mačas', 'mačai', 'mačų')} • atviri skelbimai'
             : 'Skelbk arba priimk atvirą mačą',
       );
     case AppMode.blitz:
@@ -307,9 +308,10 @@ _HeroCopy _copyForMode(
             ? 'Reikia tavo\nveiksmo'
             : (isNewUser ? 'Pradėk nuo\nturnyro' : 'Tavo sezonas\ntęsiasi'),
         matches > 0
-            ? '$matches artimiausi mačai${actions > 0 ? ' • $actions laukia' : ''}'
+            ? '$matches artimiausi ${ltPlural(matches, 'mačas', 'mačai', 'mačų')}'
+                '${actions > 0 ? ' • $actions ${ltPlural(actions, 'veiksmas', 'veiksmai', 'veiksmų')} laukia' : ''}'
             : (actions > 0
-                ? '$actions veiksmai laukia tavo sprendimo'
+                ? '$actions ${ltPlural(actions, 'veiksmas', 'veiksmai', 'veiksmų')} laukia tavo sprendimo'
                 : 'Suderinti mačai ir turnyrai — žemiau'),
       );
   }

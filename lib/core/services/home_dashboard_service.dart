@@ -196,12 +196,23 @@ class HomeDashboardService {
       }
     }
 
+    // Ištrynus turnyrą dalyviai lieka (ON DELETE SET NULL) — home rodo tik
+    // gyvus turnyrus. Archyvuoti / atšaukti iš „Mano turnyrai“ nerodome.
+    final myTournaments = List<dynamic>.from(myTourneysRes).where((row) {
+      if (row['tournament_id'] == null) return false;
+      final data = row['tournaments'];
+      if (data is! Map) return false;
+      final status = data['status']?.toString() ?? '';
+      if (status == 'archived' || status == 'cancelled') return false;
+      return true;
+    }).toList();
+
     return HomeDashboardData(
       allMatches: List<dynamic>.from(myMatchesRes),
       confirmedMatches: confirmed,
       incomingProposals: incoming,
       unscheduledMatches: unscheduled,
-      myTournaments: List<dynamic>.from(myTourneysRes),
+      myTournaments: myTournaments,
     );
   }
 }

@@ -256,7 +256,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       }
 
       if (action == 'delete') {
+        // Anksčiau trynėme tik events — tournaments likdavo DB, todėl
+        // „Mano turnyrai“ home ekrane rodė ištrintus turnyrus.
+        // Dalyviai / mačai lieka (ON DELETE SET NULL), bet be turnyro nuorodos.
         if (eventId != null && eventId.isNotEmpty) {
+          await client.from('tournaments').delete().eq('event_id', eventId);
           await client.from('events').delete().eq('id', eventId);
         } else if (tournamentId != null && tournamentId.isNotEmpty) {
           await client.from('tournaments').delete().eq('id', tournamentId);

@@ -916,6 +916,8 @@ class _TournamentBracketViewState extends State<TournamentBracketView> {
 
   String _getPlacementName(int round) {
     if (round == 99) return "DĖL 3 VIETOS";
+    if (round == 98) return "DĖL 5 VIETOS";
+    if (round == 97) return "DĖL 7 VIETOS";
     if (round > 100) return "DĖL ${round - 100} VIETOS";
     return "PAGUODA";
   }
