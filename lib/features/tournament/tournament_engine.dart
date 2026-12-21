@@ -916,6 +916,17 @@ class TournamentEngine {
     match['winner_id'] = winnerId;
     match['status'] = 'completed';
 
+    // Draugiškas mačas (be turnyro): braketo / vietų / etapų logikos nėra.
+    final tournamentIdStr = match['tournament_id']?.toString();
+    if (tournamentIdStr == null || tournamentIdStr.isEmpty) {
+      return {
+        'success': true,
+        'match_finalized': true,
+        'stage_transition_ready': false,
+        'tournament_complete': false,
+      };
+    }
+
     await moveWinnerToNextRound(match, winnerId);
 
     final matchForPlaces = Map<String, dynamic>.from(match);

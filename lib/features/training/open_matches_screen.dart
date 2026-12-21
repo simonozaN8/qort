@@ -220,20 +220,10 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
 
     setState(() => _isLoading = true);
     try {
-      // 1. Pakeičiame skelbimo statusą
-      await Supabase.instance.client
-          .from('open_matches')
-          .update({'status': 'closed'})
-          .eq('id', notice['id']);
-
-      // 2. Sukuriame mačą (susitarimą) `matches` lentelėje
-      await Supabase.instance.client.from('matches').insert({
-        'player1_id': notice['creator_id'],
-        'player2_id': widget.user.id,
-        'match_date': notice['match_date'],
-        'location': notice['location'],
-        'status':
-            'scheduled', // ARBA 'active' priklausomai nuo jūsų loginės struktūros
+      // Serveris patikrina skelbimą, uždaro jį ir sukuria mačą (susitarimą)
+      // `matches` lentelėje — draugiško mačo tiesiogiai įterpti negalima.
+      await Supabase.instance.client.rpc('join_open_match', params: {
+        'p_notice_id': notice['id'],
       });
 
       await UserSportsService.claimOpenMatchJoinXp(notice['id'].toString());

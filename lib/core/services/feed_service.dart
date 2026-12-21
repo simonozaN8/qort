@@ -93,17 +93,10 @@ class FeedService {
         return 'Negalite prisijungti prie savo paties skelbimo!';
       }
 
-      await _client
-          .from('open_matches')
-          .update({'status': 'closed'})
-          .eq('id', notice['id']);
-
-      await _client.from('matches').insert({
-        'player1_id': notice['creator_id'],
-        'player2_id': userId,
-        'match_date': notice['match_date'],
-        'location': notice['location'],
-        'status': 'scheduled',
+      // Serveris patikrina skelbimą, uždaro jį ir sukuria mačą (draugiško
+      // mačo tiesiogiai įterpti klientas nebegali).
+      await _client.rpc('join_open_match', params: {
+        'p_notice_id': notice['id'],
       });
 
       await UserSportsService.claimOpenMatchJoinXp(notice['id'].toString());

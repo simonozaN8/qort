@@ -3,7 +3,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'push_notification_service.dart';
 import 'user_profile_loader.dart';
 
-/// Ginčo pateikimas — DB RPC + organizatoriaus pranešimas.
+/// Ginčo pateikimas — DB RPC + organizatoriaus pranešimas (turnyre).
+/// Draugiško mačo ginčą RPC praneša platformos adminams.
 class MatchDisputeService {
   MatchDisputeService._();
 
@@ -28,9 +29,15 @@ class MatchDisputeService {
     }
 
     final tournamentId = matchRow['tournament_id']?.toString();
-    if (tournamentId == null || tournamentId.isEmpty) {
-      throw Exception('Turnyras nerastas.');
-    }
+    final isTournament = tournamentId != null && tournamentId.isNotEmpty;
+
+    // Draugiško mačo ginčą RPC perduoda platformos adminams
+    // (user_notifications) — organizatoriaus nėra.
+    await client.rpc('submit_match_dispute', params: {
+      'p_match_id': matchId,
+      'p_reason': trimmed,
+    });
+    if (!isTournament) return;
 
     final tRow = await client
         .from('tournaments')
@@ -38,11 +45,6 @@ class MatchDisputeService {
         .eq('id', tournamentId)
         .maybeSingle();
     final organizerId = tRow?['owner_id']?.toString();
-
-    await client.rpc('submit_match_dispute', params: {
-      'p_match_id': matchId,
-      'p_reason': trimmed,
-    });
 
     final names = await UserProfileLoader.loadDisplayNames([submittedByUserId]);
     final playerName = names[submittedByUserId] ?? 'Žaidėjas';

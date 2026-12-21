@@ -4,7 +4,9 @@ import '../constants/match_constants.dart';
 import '../constants/query_limits.dart';
 import '../../features/tournament/tournament_engine.dart';
 
-/// Mačų auto-patvirtinimas po 1 val. (MatchConstants.scoreConfirmationTimeout).
+/// Mačų auto-patvirtinimas: turnyro — po 1 val., draugiškų — po 24 val.
+/// (MatchConstants.confirmationTimeoutFor). Serveryje tą patį daro cron
+/// `auto_complete_stale_matches`.
 /// XP paskirsto DB triggeris `on_match_completed_xp` (jei migracijos paleistos).
 class MatchAutoCompleteService {
   static DateTime? _scoreEnteredAt(Map<String, dynamic> match) {
@@ -54,13 +56,13 @@ class MatchAutoCompleteService {
       final enteredAt = _scoreEnteredAt(match);
       if (enteredAt == null) continue;
       if (DateTime.now().difference(enteredAt) <
-          MatchConstants.scoreConfirmationTimeout) {
+          MatchConstants.confirmationTimeoutFor(match)) {
         continue;
       }
 
       await TournamentEngine.finalizeMatchAndAdvance(
         matchId: match['id'].toString(),
-        completionNote: MatchConstants.autoConfirmCompletionNote,
+        completionNote: MatchConstants.autoConfirmCompletionNoteFor(match),
       );
 
       final tId = match['tournament_id']?.toString();

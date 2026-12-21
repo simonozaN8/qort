@@ -212,7 +212,7 @@ class _HomeScreenState extends State<HomeScreen> {
           .eq('id', match['id']);
 
       _showSuccess(
-        "Rezultatas pateiktas! Varžovas turi ${MatchConstants.confirmationTimeoutLabel} jį patvirtinti.",
+        "Rezultatas pateiktas! Varžovas turi ${MatchConstants.confirmationTimeoutLabelFor(match)} jį patvirtinti.",
       );
       _loadDashboardData();
     } catch (e) {
@@ -271,9 +271,14 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
       if (mounted) {
+        final friendly = MatchConstants.isFriendlyMatch(match);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Skundas išsiųstas organizatoriui'),
+          SnackBar(
+            content: Text(
+              friendly
+                  ? 'Skundas išsiųstas administracijai'
+                  : 'Skundas išsiųstas organizatoriui',
+            ),
             backgroundColor: Colors.orange,
           ),
         );
@@ -1024,7 +1029,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        "Laukiama varžovo patvirtinimo. Jei nepatvirtins per ${MatchConstants.confirmationTimeoutLabel} – užsiskaitys automatiškai.",
+                                        "Laukiama varžovo patvirtinimo. Jei nepatvirtins per ${MatchConstants.confirmationTimeoutLabelFor(match)} – užsiskaitys automatiškai.",
                                         style: TextStyle(
                                           color: Colors.orange.shade300,
                                           fontSize: 12,
