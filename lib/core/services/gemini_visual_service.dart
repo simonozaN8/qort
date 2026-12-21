@@ -1,9 +1,5 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:google_generative_ai/google_generative_ai.dart';
-
-import '../config/gemini_config.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Gemini sugeneruoto ekrano specifikacija.
 class QortVisualSpec {
@@ -77,75 +73,52 @@ class GeminiVisualResult {
   });
 }
 
-/// Gemini Flash — ekranų generavimas pagal QORT dizaino sistemą.
+/// AI ekranų generavimas. Gemini kviečiamas per Supabase edge funkciją
+/// `gemini-visual-spec` — API raktas laikomas tik serveryje.
 class GeminiVisualService {
   GeminiVisualService._();
 
-  static const _models = [
-    GeminiConfig.modelFlash,
-    GeminiConfig.modelFallback,
-    GeminiConfig.modelFallbackLite,
-  ];
-
-  static const _systemPrompt = '''
-Tu esi QORT sporto app UI dizaineris. Generuok TIK validų JSON (be markdown).
-Stilius: profesionalus, Material 3, maxWidth 520px.
-Režimai: competition (#3B82F6), training (#16C56E), blitz (#7C3AED).
-
-JSON schema:
-{
-  "title": "string",
-  "subtitle": "string",
-  "mode": "competition|training|blitz",
-  "accent_hex": "#RRGGBB",
-  "image_prompt": "trumpas hero aprašymas",
-  "sections": [
-    {"label": "SEKCIJA", "body": "turinys", "icon_hint": "trophy|target|zap|bell|user"}
-  ]
-}
-''';
+  static const _functionName = 'gemini-visual-spec';
 
   static Future<GeminiVisualResult> generateScreenSpec(String userPrompt) async {
-    if (!GeminiConfig.isConfigured) {
-      return const GeminiVisualResult(
-        ok: false,
-        message:
-            'Gemini API raktas nenustatytas. Paleiskite su --dart-define=GEMINI_API_KEY=...',
+    try {
+      final response = await Supabase.instance.client.functions.invoke(
+        _functionName,
+        body: {'prompt': userPrompt},
       );
-    }
 
-    Object? lastError;
-    for (final modelName in _models) {
-      try {
-        final model = _createModel(modelName);
-        final response = await model.generateContent([
-          Content.text('$_systemPrompt\n\nUžklausa: $userPrompt'),
-        ]);
-
-        final text = response.text?.trim();
-        if (text == null || text.isEmpty) continue;
-
-        final json = _extractJson(text);
-        if (json == null) continue;
-
-        final usedFallback = modelName != GeminiConfig.modelFlash;
+      final data = response.data;
+      if (data is! Map || data['spec'] is! Map) {
         return GeminiVisualResult(
-          ok: true,
-          message: usedFallback
-              ? 'Sugeneruota ($modelName).'
-              : 'Ekrano vizualas sugeneruotas.',
-          spec: QortVisualSpec.fromJson(json),
+          ok: false,
+          message: _errorFrom(data) ?? 'Nepavyko sugeneruoti.',
         );
-      } catch (e) {
-        lastError = e;
-        debugPrint('Gemini $modelName: $e');
       }
-    }
 
-    return GeminiVisualResult(
-      ok: false,
-      message: _friendlyError(lastError),
-    );
+      final model = data['model']?.toString();
+      final usedFallback = model != null && model != 'gemini-2.5-flash';
+      return GeminiVisualResult(
+        ok: true,
+        message: usedFallback
+            ? 'Sugeneruota ($model).'
+            : 'Ekrano vizualas sugeneruotas.',
+        spec: QortVisualSpec.fromJson(
+          Map<String, dynamic>.from(data['spec'] as Map),
+        ),
+      );
+    } on FunctionException catch (e) {
+      debugPrint('$_functionName: ${e.status} ${e.details}');
+      return GeminiVisualResult(
+        ok: false,
+        message: _errorFrom(e.details) ??
+            (e.status == 403
+                ? 'AI studija prieinama tik super administratoriams.'
+                : 'Nepavyko sugeneruoti (${e.status}).'),
+      );
+    } catch (e) {
+      debugPrint('$_functionName: $e');
+      return GeminiVisualResult(ok: false, message: 'Nepavyko sugeneruoti. $e');
+    }
   }
 
   static Future<GeminiVisualResult> generateHeroImage(String imagePrompt) async {
@@ -155,45 +128,8 @@ JSON schema:
     );
   }
 
-  static GenerativeModel _createModel(String modelName) {
-    return GenerativeModel(
-      model: modelName,
-      apiKey: GeminiConfig.apiKey,
-      generationConfig: GenerationConfig(
-        temperature: 0.6,
-        responseMimeType: 'application/json',
-      ),
-    );
-  }
-
-  static String _friendlyError(Object? error) {
-    final raw = error?.toString() ?? 'Nežinoma klaida';
-    if (raw.contains('quota') || raw.contains('Quota exceeded')) {
-      return 'Viršytas Gemini API limitas. Patikrinkite kvotą Google AI Studio '
-          'arba bandykite vėliau.';
-    }
-    if (raw.contains('not found') || raw.contains('NOT_FOUND')) {
-      return 'Modelis nepasiekiamas šiuo API raktu. Naudokite galiojantį '
-          'GEMINI_API_KEY iš Google AI Studio.';
-    }
-    if (raw.contains('API key')) {
-      return 'Neteisingas GEMINI_API_KEY. Patikrinkite --dart-define reikšmę.';
-    }
-    return 'Nepavyko sugeneruoti. $raw';
-  }
-
-  static Map<String, dynamic>? _extractJson(String text) {
-    try {
-      return jsonDecode(text) as Map<String, dynamic>;
-    } catch (_) {}
-
-    final start = text.indexOf('{');
-    final end = text.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        return jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
-      } catch (_) {}
-    }
+  static String? _errorFrom(Object? data) {
+    if (data is Map && data['error'] != null) return data['error'].toString();
     return null;
   }
 }

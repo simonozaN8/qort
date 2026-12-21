@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
-import '../../core/config/gemini_config.dart';
 import '../../core/services/gemini_visual_service.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -104,14 +103,12 @@ class _GeminiVisualStudioScreenState extends State<GeminiVisualStudioScreen> {
               children: [
                 Icon(
                   LucideIcons.sparkles,
-                  color: GeminiConfig.isConfigured ? p.primary : Colors.orange,
+                  color: p.primary,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    GeminiConfig.isConfigured
-                        ? 'Gemini Flash 2.5 — aprašykite ekraną lietuviškai.'
-                        : 'Pridėkite GEMINI_API_KEY per --dart-define paleidimui.',
+                    'Gemini Flash 2.5 — aprašykite ekraną lietuviškai.',
                     style: TextStyle(color: p.textSecondary, fontSize: 12),
                   ),
                 ),
@@ -129,7 +126,7 @@ class _GeminiVisualStudioScreenState extends State<GeminiVisualStudioScreen> {
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: _loading || !GeminiConfig.isConfigured ? null : _generate,
+            onPressed: _loading ? null : _generate,
             icon: _loading
                 ? SizedBox(
                     width: 18,

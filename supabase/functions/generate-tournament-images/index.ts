@@ -255,51 +255,7 @@ async function generateAndStore(
   geminiKey: string,
   userId: string,
 ) {
-  const geminiResp = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
-    {
-      method: "POST",
-      headers: {
-        "x-goog-api-key": geminiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [{ text: prompt }],
-        }],
-        generationConfig: {
-          responseModalities: ["IMAGE"],
-          imageConfig: { aspectRatio: "16:9" },
-        },
-      }),
-    },
-  );
-
-  if (!geminiResp.ok) {
-    const errText = await geminiResp.text();
-    throw new Error(`Gemini API ${geminiResp.status}: ${errText}`);
-  }
-
-  const data = await geminiResp.json();
-
-  const part = data.candidates?.[0]?.content?.parts?.find(
-    (p: { inlineData?: { data?: string }; inline_data?: { data?: string } }) =>
-      p.inlineData || p.inline_data,
-  );
-  if (!part) {
-    throw new Error("No image in Gemini response: " + JSON.stringify(data));
-  }
-
-  const base64 = part.inlineData?.data || part.inline_data?.data;
-  const mimeType =
-    part.inlineData?.mimeType || part.inline_data?.mime_type || "image/png";
-
-  const binaryString = atob(base64);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
+  const { bytes, mimeType } = await generateImage(prompt, geminiKey);
 
   const safeSportCode = sportCode
     .toLowerCase()
@@ -341,6 +297,136 @@ async function generateAndStore(
 
   if (dbErr) throw new Error("DB insert: " + dbErr.message);
   return templateRow;
+}
+
+// --- Vaizdų generavimas -----------------------------------------------------
+// Pagrindinis: Nano Banana 3 per Interactions API (Google rekomenduoja naujiems
+// projektams). Atsarginis: gemini-2.5-flash-image per generateContent —
+// pasenęs, Google išjungs ne anksčiau nei 2027-03-15.
+
+const PRIMARY_IMAGE_MODEL = "gemini-nano-banana-3";
+const LEGACY_IMAGE_MODEL = "gemini-2.5-flash-image";
+const INTERACTIONS_API_REVISION = "2026-05-20";
+
+type GeneratedImage = { bytes: Uint8Array; mimeType: string };
+
+async function generateImage(
+  prompt: string,
+  geminiKey: string,
+): Promise<GeneratedImage> {
+  try {
+    return await generateWithNanoBanana3(prompt, geminiKey);
+  } catch (err) {
+    console.warn(
+      `${PRIMARY_IMAGE_MODEL} nepavyko, naudojamas ${LEGACY_IMAGE_MODEL}:`,
+      err,
+    );
+    return await generateWithLegacyModel(prompt, geminiKey);
+  }
+}
+
+async function generateWithNanoBanana3(
+  prompt: string,
+  geminiKey: string,
+): Promise<GeneratedImage> {
+  const resp = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/interactions",
+    {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": geminiKey,
+        "Content-Type": "application/json",
+        "Api-Revision": INTERACTIONS_API_REVISION,
+      },
+      body: JSON.stringify({
+        model: PRIMARY_IMAGE_MODEL,
+        input: [{ type: "text", text: prompt }],
+        response_format: {
+          type: "image",
+          mime_type: "image/png",
+          aspect_ratio: "16:9",
+          image_size: "1K",
+        },
+      }),
+    },
+  );
+
+  if (!resp.ok) {
+    throw new Error(`Gemini ${PRIMARY_IMAGE_MODEL} ${resp.status}: ${await resp.text()}`);
+  }
+
+  const data = await resp.json();
+  type ContentItem = { type?: string; data?: string; mime_type?: string };
+  type Step = { type?: string; content?: ContentItem[] };
+  const images = ((data.steps ?? []) as Step[])
+    .filter((s) => s.type === "model_output")
+    .flatMap((s) => s.content ?? [])
+    .filter((c) => c.type === "image" && c.data);
+
+  // Paskutinis vaizdas — galutinis (tarpiniai „thought“ vaizdai, jei grąžinami, būna anksčiau).
+  const image = images[images.length - 1];
+  if (!image?.data) {
+    throw new Error(
+      `No image in ${PRIMARY_IMAGE_MODEL} response: ` +
+        JSON.stringify(data).slice(0, 500),
+    );
+  }
+
+  return {
+    bytes: base64ToBytes(image.data),
+    mimeType: image.mime_type || "image/png",
+  };
+}
+
+async function generateWithLegacyModel(
+  prompt: string,
+  geminiKey: string,
+): Promise<GeneratedImage> {
+  const resp = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${LEGACY_IMAGE_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": geminiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          imageConfig: { aspectRatio: "16:9" },
+        },
+      }),
+    },
+  );
+
+  if (!resp.ok) {
+    throw new Error(`Gemini ${LEGACY_IMAGE_MODEL} ${resp.status}: ${await resp.text()}`);
+  }
+
+  const data = await resp.json();
+  const part = data.candidates?.[0]?.content?.parts?.find(
+    (p: { inlineData?: { data?: string }; inline_data?: { data?: string } }) =>
+      p.inlineData || p.inline_data,
+  );
+  const base64 = part?.inlineData?.data || part?.inline_data?.data;
+  if (!base64) {
+    throw new Error("No image in Gemini response: " + JSON.stringify(data).slice(0, 500));
+  }
+
+  return {
+    bytes: base64ToBytes(base64),
+    mimeType: part.inlineData?.mimeType || part.inline_data?.mime_type || "image/png",
+  };
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
 }
 
 function jsonOk(body: unknown) {
