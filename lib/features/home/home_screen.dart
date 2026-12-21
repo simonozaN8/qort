@@ -54,6 +54,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int _blitzPoints = 0;
   int _userXp = 0;
   int _xpToday = 0;
+  int _sparringPlayed = 0;
+  int _sparringWins = 0;
   String? _topSportName;
   int? _topSportRp;
   int? _topSportPosition;
@@ -121,6 +123,10 @@ class _HomeScreenState extends State<HomeScreen> {
               .maybeSingle()
         else
           Future<Map<String, dynamic>?>.value(null),
+        if (widget.currentMode == AppMode.training)
+          UserStatsService.getAllUserMatches(_currentUserId!)
+        else
+          Future<List<UnifiedMatch>>.value(const []),
       ]);
 
       final results = await Future.wait([
@@ -134,6 +140,10 @@ class _HomeScreenState extends State<HomeScreen> {
       final prof = overview[0] as Map<String, dynamic>?;
       final xpToday = overview[1] as int;
       final topSportRow = overview[2] as Map<String, dynamic>?;
+      // Sparingai = užbaigti draugiški (ne turnyro, ne Blitz) mačai.
+      final sparrings = (overview[3] as List<UnifiedMatch>)
+          .where((m) => m.mode == 'training' && !m.isBye)
+          .toList();
 
       int? rpPos;
       int? rpTotal;
@@ -169,6 +179,8 @@ class _HomeScreenState extends State<HomeScreen> {
           _blitzPoints = (prof?['blitz_points'] as num?)?.toInt() ?? 0;
           _userXp = (prof?['xp'] as num?)?.toInt() ?? 0;
           _xpToday = xpToday;
+          _sparringPlayed = sparrings.length;
+          _sparringWins = sparrings.where((m) => m.iWon).length;
           _topSportName = sportName;
           _topSportRp = (topSportRow?['official_rp'] as num?)?.toInt();
           _topSportPosition = rpPos;
@@ -233,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      UserStatsService.invalidateCache();
       _showSuccess("Mačas baigtas ir patvirtintas!");
       if (result['stage_transition_ready'] == true && mounted) {
         // Transition preview gyvena turnyro detail — čia tik informuojam
@@ -1403,8 +1416,8 @@ class _HomeScreenState extends State<HomeScreen> {
         .where((m) => m['tournament_id'] == null)
         .toList();
 
-    int totalSparrings = sparringMatches.length + 12; // +12 simuliacijai
-    int sparringWins = 8; // Simuliacija
+    final totalSparrings = _sparringPlayed;
+    final sparringWins = _sparringWins;
 
     return _baseHomeStructure(
       context: context,
