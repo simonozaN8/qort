@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../features/profile/user_model.dart';
+import '../constants/profile_columns.dart';
 
 /// Profilis + visos sporto šakos iš `user_sports` (ne iš seno `profiles.my_sports`).
 class UserProfileLoader {
@@ -29,7 +30,10 @@ class UserProfileLoader {
     if (userIds.isEmpty) return [];
     try {
       final client = Supabase.instance.client;
-      final base = client.from('profiles').select().inFilter('id', userIds);
+      final base = client
+          .from('profiles')
+          .select(ProfileColumns.publicSelect)
+          .inFilter('id', userIds);
       final dynamic response = limit != null
           ? await base.limit(limit)
           : await base;
@@ -100,8 +104,15 @@ class UserProfileLoader {
 
   static Future<Map<String, dynamic>> _profileWithSports(String userId) async {
     final client = Supabase.instance.client;
+    final isSelf = client.auth.currentUser?.id == userId;
     final results = await Future.wait<dynamic>([
-      client.from('profiles').select().eq('id', userId).single(),
+      isSelf
+          ? ProfileColumns.loadOwnFull(userId)
+          : client
+              .from('profiles')
+              .select(ProfileColumns.publicSelect)
+              .eq('id', userId)
+              .single(),
       client.from('user_sports').select().eq('user_id', userId),
     ]);
     final profileData = Map<String, dynamic>.from(results[0] as Map);

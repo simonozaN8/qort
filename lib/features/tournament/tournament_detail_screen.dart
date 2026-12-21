@@ -970,14 +970,14 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       final client = Supabase.instance.client;
       final profile = await client
           .from('profiles')
-          .select('nickname, name, surname, email')
+          .select('nickname, name, surname')
           .eq('id', _currentUserId!)
           .single();
       String displayName = DisplayNames.formatShort(
         firstName: profile['name']?.toString(),
         lastName: profile['surname']?.toString(),
         nickname: profile['nickname']?.toString(),
-        fallback: profile['email']?.toString() ?? 'Žaidėjas',
+        fallback: 'Žaidėjas',
       );
 
       final result = await TournamentRegistrationService.registerIndividual(

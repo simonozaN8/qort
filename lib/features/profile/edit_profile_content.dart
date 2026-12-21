@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'user_model.dart';
 import 'settings_save_feedback.dart';
+import '../../core/constants/profile_columns.dart';
 
 class EditProfileContent extends StatefulWidget {
   final UserProfile user;
@@ -59,11 +60,7 @@ class _EditProfileContentState extends State<EditProfileContent>
     if (user == null) return;
 
     try {
-      final data = await Supabase.instance.client
-          .from('profiles')
-          .select()
-          .eq('id', user.id)
-          .single();
+      final data = await ProfileColumns.loadOwnFull(user.id);
 
       if (mounted) {
         setState(() {
