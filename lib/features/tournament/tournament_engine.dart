@@ -5,8 +5,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/query_limits.dart';
 import '../../core/utils/datetime_utils.dart';
-import '../../core/utils/rp_calculator.dart';
-import '../../core/services/user_sports_service.dart';
 
 class TournamentEngine {
   static Future<void> generateTournamentMatches(String tournamentId) async {
@@ -1497,8 +1495,6 @@ class TournamentEngine {
         throw Exception("Šis turnyras jau yra baigtas ir taškai išdalinti.");
       }
 
-      String sportName = tRes['sport'] ?? 'Tenisas';
-
       final matches = await client
           .from('matches')
           .select()
@@ -1515,12 +1511,7 @@ class TournamentEngine {
       }
 
       final totalParticipants = participants.length;
-      final storedRp =
-          int.tryParse(tRes['rp_value']?.toString() ?? '0') ?? 0;
-      final pool = RpCalculator.resolvePool(
-        storedRpValue: storedRp,
-        participantCount: totalParticipants,
-      );
+      // RP fondą ir sumas skaičiuoja serveris (finalize_tournament_results).
 
       final stagesRaw = tRes['stages_config'];
       final stages = <Map<String, dynamic>>[];
@@ -1699,6 +1690,7 @@ class TournamentEngine {
         }
       }
 
+      final results = <Map<String, dynamic>>[];
       for (String uid in playerStats.keys) {
         int place = playerStats[uid]!['exact_place'] as int;
         int highestRound = playerStats[uid]!['highest_round'] as int;
@@ -1737,32 +1729,23 @@ class TournamentEngine {
         final earnedXp = (matchesWon * 25) +
             ((matchesPlayed - matchesWon).clamp(0, matchesPlayed) * 10);
 
-        final earnedRp = RpCalculator.rpForPlace(overallPlace, pool);
-
-        await client
-            .from('tournament_participants')
-            .update({
-              'earned_rp': earnedRp,
-              'earned_xp': earnedXp,
-              'final_place': overallPlace,
-            })
-            .eq('id', playerStats[uid]!['participant_id']);
-
-        await UserSportsService.awardRp(
-          userId: uid,
-          sportName: sportName,
-          earnedRp: earnedRp,
-          eventName: tRes['name']?.toString() ?? 'Turnyras',
-        );
+        results.add({
+          'participant_id': playerStats[uid]!['participant_id'],
+          'final_place': overallPlace,
+          'earned_xp': earnedXp,
+        });
       }
 
-      await client
-          .from('tournaments')
-          .update({
-            'status': 'finished',
-            'finished_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', tournamentId);
+      // Vietas įrašo, RP paskaičiuoja ir paskiria, turnyrą uždaro serveris.
+      final res = await client.rpc('finalize_tournament_results', params: {
+        'p_tournament_id': tournamentId,
+        'p_results': results,
+      });
+      if (res is Map && res['success'] != true) {
+        throw Exception(
+          'Nepavyko užbaigti turnyro: ${res['error'] ?? 'nežinoma klaida'}',
+        );
+      }
     } catch (e) {
       debugPrint("Klaida uždarant turnyrą: $e");
       rethrow;

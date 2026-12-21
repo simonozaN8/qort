@@ -106,11 +106,7 @@ class FeedService {
         'status': 'scheduled',
       });
 
-      await UserSportsService.awardXpByAction(
-        notice['creator_id'] as String,
-        'open_match_joined',
-      );
-      await UserSportsService.awardXpByAction(userId, 'open_match_joined');
+      await UserSportsService.claimOpenMatchJoinXp(notice['id'].toString());
 
       return null;
     } catch (e) {

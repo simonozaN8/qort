@@ -123,26 +123,11 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
     }
   }
 
-  // TRYNIMO FUNKCIJA (Su XP apsauga nuo sukčiavimo)
+  // TRYNIMO FUNKCIJA
+  // XP už skelbimą serveris skiria daugiausia 1 kartą per dieną, todėl
+  // kūrimas ir trynimas ratu XP neprideda — atskiro minusavimo nereikia.
   Future<void> _deleteNotice(String noticeId) async {
     try {
-      // 1. Minusuojame 25 XP iš autoriaus, kuriuos jis gavo kurdamas skelbimą
-      final myProfile = await Supabase.instance.client
-          .from('profiles')
-          .select('xp')
-          .eq('id', widget.user.id)
-          .single();
-      int currentXp = myProfile['xp'] ?? 0;
-      int newXp = currentXp >= 25
-          ? currentXp - 25
-          : 0; // Neleidžiame XP nukristi žemiau nulio
-
-      await Supabase.instance.client
-          .from('profiles')
-          .update({'xp': newXp})
-          .eq('id', widget.user.id);
-
-      // 2. Ištriname skelbimą
       await Supabase.instance.client
           .from('open_matches')
           .delete()
@@ -151,7 +136,7 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Skelbimas ištrintas. Jums minusuota 25 XP."),
+            content: Text("Skelbimas ištrintas."),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -191,11 +176,15 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
 
     setState(() => _isLoading = true);
     try {
-      await Supabase.instance.client.from('open_matches').insert(noticeData);
+      final inserted = await Supabase.instance.client
+          .from('open_matches')
+          .insert(noticeData)
+          .select('id')
+          .single();
 
-      await UserSportsService.awardXpByAction(
-        widget.user.id,
+      await UserSportsService.claimActionXp(
         'open_match_created',
+        inserted['id'].toString(),
       );
 
       if (mounted) {
@@ -247,14 +236,7 @@ class _OpenMatchesScreenState extends State<OpenMatchesScreen> {
             'scheduled', // ARBA 'active' priklausomai nuo jūsų loginės struktūros
       });
 
-      await UserSportsService.awardXpByAction(
-        notice['creator_id'] as String,
-        'open_match_joined',
-      );
-      await UserSportsService.awardXpByAction(
-        widget.user.id,
-        'open_match_joined',
-      );
+      await UserSportsService.claimOpenMatchJoinXp(notice['id'].toString());
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

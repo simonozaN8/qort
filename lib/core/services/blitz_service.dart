@@ -512,14 +512,6 @@ class BlitzService {
 
     if (isTeamMatch) {
       final winnerTeamId = winnerId;
-      final team1Id = details['team1_id']?.toString();
-      final team1Players = _asStringList(details['team1_players']);
-      final team2Players = _asStringList(details['team2_players']);
-
-      final winnerPlayers =
-          winnerTeamId == team1Id ? team1Players : team2Players;
-      final loserPlayers =
-          winnerTeamId == team1Id ? team2Players : team1Players;
 
       details['winner_team_id'] = winnerTeamId;
 
@@ -532,31 +524,11 @@ class BlitzService {
         'match_details': details,
       }).eq('id', matchId);
 
-      for (final userId in winnerPlayers) {
-        await _client.rpc('increment_blitz_points', params: {
-          'user_id_arg': userId,
-          'amount': 50,
-        });
-        await _client.rpc('award_xp_by_action', params: {
-          'p_user_id': userId,
-          'p_action_code': 'blitz_match_won',
-        });
-      }
-
-      for (final userId in loserPlayers) {
-        await _client.rpc('increment_blitz_points', params: {
-          'user_id_arg': userId,
-          'amount': 10,
-        });
-        await _client.rpc('award_xp_by_action', params: {
-          'p_user_id': userId,
-          'p_action_code': 'blitz_match_lost',
-        });
-      }
+      await _awardBlitzMatchPoints(matchId);
       return;
     }
 
-    // 1v1 — winner_id = user → trigger skiria XP (blitz_match_won/lost)
+    // 1v1
     await _client.from('matches').update({
       'status': 'completed',
       'winner_id': winnerId,
@@ -566,20 +538,17 @@ class BlitzService {
       'match_details': details,
     }).eq('id', matchId);
 
-    await _client.rpc('increment_blitz_points', params: {
-      'user_id_arg': winnerId,
-      'amount': 50,
-    });
+    await _awardBlitzMatchPoints(matchId);
+  }
 
-    final loserId = match['player1_id']?.toString() == winnerId
-        ? match['player2_id']?.toString()
-        : match['player1_id']?.toString();
-
-    if (loserId != null) {
-      await _client.rpc('increment_blitz_points', params: {
-        'user_id_arg': loserId,
-        'amount': 10,
+  /// BP + XP po užbaigto Blitz mačo skiria serveris (1 kartą mačui).
+  static Future<void> _awardBlitzMatchPoints(String matchId) async {
+    try {
+      await _client.rpc('award_blitz_match_points', params: {
+        'p_match_id': matchId,
       });
+    } catch (e) {
+      debugPrint('award_blitz_match_points nepavyko: $e');
     }
   }
 

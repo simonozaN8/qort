@@ -484,9 +484,9 @@ class _AddExternalRecordScreenState extends State<AddExternalRecordScreen> {
 
       final recordId = insertResponse['id'];
 
-      await Supabase.instance.client.rpc('award_xp_by_action', params: {
-        'p_user_id': userId,
+      await Supabase.instance.client.rpc('claim_action_xp', params: {
         'p_action_code': 'external_result_added',
+        'p_reference_id': recordId.toString(),
       });
 
       // Įrašome setus (jei yra) - tik 1v1/2v2 draugiškuose

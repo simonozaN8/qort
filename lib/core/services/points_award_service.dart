@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Centralizuotas XP/BP UI feedback + (kai reikia) DB award.
+/// Centralizuotas XP/BP UI feedback.
 ///
-/// [awardXpAction] — skiria XP per RPC ir rodo UI.
-/// [notifyXpFeedback] — tik UI (kai XP jau padalinta DB/trigger).
+/// [awardXpAction] — paprašo serverio XP už veiksmą (`claim_action_xp`) ir rodo UI.
+/// [notifyXpFeedback] / [notifyBpFeedback] — tik UI (taškus jau skyrė serveris).
 class PointsAwardService {
   PointsAwardService._();
 
@@ -14,10 +14,13 @@ class PointsAwardService {
   static const _bpColor = Color(0xFFD946EF);
   static const _snackBg = Color(0xFF444441);
 
-  /// Universalus XP dalinimas + notifikacija (per `award_points` → ledger).
+  /// XP už vartotojo veiksmą + notifikacija.
+  /// XP skiria serveris (`claim_action_xp`): tik pačiam vartotojui, 1 kartą
+  /// vienam objektui ([referenceId]) ir su dienos limitu.
   static Future<int> awardXpAction({
     required BuildContext context,
     required String actionCode,
+    required String referenceId,
     String? customMessage,
     bool showOverlay = false,
   }) async {
@@ -26,26 +29,14 @@ class PointsAwardService {
 
     try {
       final oldTotal = await _fetchTotalXp(userId);
-      final xpAmount = await _lookupXpAmount(actionCode);
-      if (xpAmount <= 0) return 0;
-
-      final result = await _client.rpc('award_points', params: {
-        'p_user_id': userId,
-        'p_point_type': 'xp',
-        'p_amount': xpAmount,
+      final result = await _client.rpc('claim_action_xp', params: {
         'p_action_code': actionCode,
-        'p_label': customMessage ?? _actionCodeToText(actionCode),
+        'p_reference_id': referenceId,
       });
+      final awarded = (result as num?)?.toInt() ?? 0;
+      if (awarded <= 0 || !context.mounted) return awarded;
 
-      final payload = result is Map
-          ? Map<String, dynamic>.from(result)
-          : <String, dynamic>{};
-      final awarded = (payload['amount'] as num?)?.toInt() ?? xpAmount;
-      final newBalance =
-          (payload['new_balance'] as num?)?.toInt() ?? (oldTotal + awarded);
-
-      if (!context.mounted) return awarded;
-
+      final newBalance = oldTotal + awarded;
       if (showOverlay) {
         _showOverlay(context, awarded, oldTotal, newBalance, actionCode);
       } else {
@@ -60,33 +51,8 @@ class PointsAwardService {
       }
       return awarded;
     } catch (e) {
-      debugPrint('awardXpAction (award_points) failed: $e — fallback');
-      try {
-        final oldTotal = await _fetchTotalXp(userId);
-        final result = await _client.rpc('award_xp_by_action', params: {
-          'p_user_id': userId,
-          'p_action_code': actionCode,
-        });
-        final xpAmount = (result as num?)?.toInt() ?? 0;
-        if (xpAmount <= 0 || !context.mounted) return xpAmount;
-        final newTotal = oldTotal + xpAmount;
-        if (showOverlay) {
-          _showOverlay(context, xpAmount, oldTotal, newTotal, actionCode);
-        } else {
-          _showSnackBar(
-            context,
-            xpAmount,
-            oldTotal,
-            newTotal,
-            actionCode,
-            customMessage,
-          );
-        }
-        return xpAmount;
-      } catch (e2) {
-        debugPrint('awardXpAction fallback failed: $e2');
-        return 0;
-      }
+      debugPrint('awardXpAction (claim_action_xp) failed: $e');
+      return 0;
     }
   }
 
@@ -123,80 +89,6 @@ class PointsAwardService {
       }
     } catch (e) {
       debugPrint('notifyXpFeedback failed: $e');
-    }
-  }
-
-  /// BP dalinimas + notifikacija (per `award_points` → ledger).
-  static Future<void> awardBlitzPoints({
-    required BuildContext context,
-    required String userId,
-    required int amount,
-    String? customMessage,
-    bool isCurrentUser = false,
-  }) async {
-    try {
-      final oldProfile = await _client
-          .from('profiles')
-          .select('blitz_points')
-          .eq('id', userId)
-          .maybeSingle();
-      final oldTotal = (oldProfile?['blitz_points'] as num?)?.toInt() ?? 0;
-
-      final actionCode = amount == 50
-          ? 'blitz_bp_won'
-          : (amount == 10 ? 'blitz_bp_lost' : 'blitz_bp_adjust');
-
-      final result = await _client.rpc('award_points', params: {
-        'p_user_id': userId,
-        'p_point_type': 'bp',
-        'p_amount': amount,
-        'p_action_code': actionCode,
-        'p_label': customMessage ??
-            (amount == 50
-                ? 'Blitz laimėjimas'
-                : (amount == 10 ? 'Blitz pralaimėjimas' : 'BP pakeitimas')),
-      });
-
-      final payload = result is Map
-          ? Map<String, dynamic>.from(result)
-          : <String, dynamic>{};
-      final newBalance = (payload['new_balance'] as num?)?.toInt() ??
-          (oldTotal + amount);
-
-      if (isCurrentUser && context.mounted) {
-        _showBpSnackBar(
-          context,
-          amount,
-          oldTotal,
-          newBalance,
-          customMessage,
-        );
-      }
-    } catch (e) {
-      debugPrint('awardBlitzPoints (award_points) failed: $e — fallback');
-      try {
-        final oldProfile = await _client
-            .from('profiles')
-            .select('blitz_points')
-            .eq('id', userId)
-            .maybeSingle();
-        final oldTotal = (oldProfile?['blitz_points'] as num?)?.toInt() ?? 0;
-        await _client.rpc('increment_blitz_points', params: {
-          'user_id_arg': userId,
-          'amount': amount,
-        });
-        if (isCurrentUser && context.mounted) {
-          _showBpSnackBar(
-            context,
-            amount,
-            oldTotal,
-            oldTotal + amount,
-            customMessage,
-          );
-        }
-      } catch (e2) {
-        debugPrint('awardBlitzPoints fallback failed: $e2');
-      }
     }
   }
 

@@ -197,6 +197,7 @@ class _CreateLobbyScreenState extends State<CreateLobbyScreen> {
       await PointsAwardService.awardXpAction(
         context: context,
         actionCode: 'blitz_lobby_created',
+        referenceId: lobby['id'].toString(),
       );
 
       if (!mounted) return;

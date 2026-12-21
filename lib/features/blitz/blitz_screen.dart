@@ -291,6 +291,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
         await PointsAwardService.awardXpAction(
           context: context,
           actionCode: 'blitz_lobby_joined',
+          referenceId: lobby['id'].toString(),
           customMessage:
               'Prisijungei prie ${lobby['name'] ?? lobby['sport']}',
         );
@@ -627,6 +628,7 @@ class _BlitzScreenState extends State<BlitzScreen> {
         await PointsAwardService.awardXpAction(
           context: context,
           actionCode: 'blitz_lobby_joined',
+          referenceId: lobby['id'].toString(),
           customMessage:
               'Prisijungei prie ${joined['name'] ?? joined['sport']}',
         );

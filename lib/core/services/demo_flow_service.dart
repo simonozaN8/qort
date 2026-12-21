@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../utils/datetime_utils.dart';
-import 'user_sports_service.dart';
 
 /// Demo srautai: treniruočių skelbimas → priėmimas → mačas; Blitz taškai.
 class DemoFlowResult {
@@ -104,13 +103,10 @@ class DemoFlowService {
         'match_details': {'score_str': '4-6', 'demo': true},
       }).eq('id', matchId);
 
-      await UserSportsService.addXp(userId, 15);
-      await UserSportsService.addXp(opponentId, 10);
-
       return DemoFlowResult(
         ok: true,
         message:
-            'Demo: skelbimas sukurtas, priimtas ir mačas užbaigtas (4-6). +15 XP.',
+            'Demo: skelbimas sukurtas, priimtas ir mačas užbaigtas (4-6).',
         noticeId: noticeId,
         matchId: matchId,
       );
@@ -120,33 +116,15 @@ class DemoFlowService {
     }
   }
 
-  /// Blitz: +BP profilyje (kol nėra atskiros Blitz lentelės).
+  /// Blitz demo (tik debug). BP/XP nebeskiriami iš kliento — taškus skiria
+  /// tik serveris po tikro mačo (`award_blitz_match_points`).
   static Future<DemoFlowResult> simulateBlitzWin({
     required String userId,
-    int bpGain = 35,
   }) async {
-    try {
-      final prof = await _client
-          .from('profiles')
-          .select('blitz_points')
-          .eq('id', userId)
-          .single();
-
-      final current = (prof['blitz_points'] as num?)?.toInt() ?? 0;
-      await _client
-          .from('profiles')
-          .update({'blitz_points': current + bpGain})
-          .eq('id', userId);
-
-      await UserSportsService.addXp(userId, 20);
-
-      return DemoFlowResult(
-        ok: true,
-        message: 'Blitz demo: +$bpGain BP, +20 XP. Atidarykite Blitz rezultatą.',
-      );
-    } catch (e) {
-      return DemoFlowResult(ok: false, message: 'Blitz demo klaida: $e');
-    }
+    return const DemoFlowResult(
+      ok: false,
+      message: 'Blitz demo: taškai skiriami tik serveryje po tikro mačo.',
+    );
   }
 
   static Future<String?> _pickOpponentProfileId(String userId) async {
