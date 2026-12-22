@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:sporto_projektas/features/admin/dispute_resolution_dialog.dart';
+import 'package:sporto_projektas/features/admin/match_schedule_dialog.dart';
 import 'package:sporto_projektas/features/admin/organizer_matches_view.dart';
 import 'package:sporto_projektas/features/admin/organizer_overview.dart';
 import 'package:sporto_projektas/features/admin/organizer_participants_view.dart';
@@ -264,5 +265,39 @@ void main() {
     await t.tap(find.text('PATVIRTINTI (ADMIN)'));
     await t.pumpAndSettle();
     expect(score, (p1: 1, p2: 0, sets: '6:4'));
+  });
+
+  testWidgets('data be laiko neišsaugoma tylomis', (t) async {
+    phone(t);
+    Map<String, dynamic>? changes;
+    await t.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (c) => TextButton(
+          onPressed: () async => changes = await showMatchScheduleDialog(
+            c,
+            match: matches[3],
+            nameOf: nameOf,
+            venueType: 'Kortas',
+          ),
+          child: const Text('atidaryti'),
+        ),
+      ),
+    ));
+    await t.tap(find.text('atidaryti'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Data'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('IŠSAUGOTI'));
+    await t.pumpAndSettle();
+    expect(find.text('Pasirinkite ir datą, ir laiką.'), findsOneWidget);
+    await t.tap(find.text('Laikas'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('IŠSAUGOTI'));
+    await t.pumpAndSettle();
+    expect(changes?['scheduled_time'], isNotNull);
   });
 }

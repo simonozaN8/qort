@@ -26,14 +26,16 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
       text: match['venue_name']?.toString() ?? '',
     );
 
+    var incomplete = false;
+
     return showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
           return QortFormDialog.shell(
-            title: Text(
-              "Redaguoti Mačą #${match['match_num'] ?? '?'}",
-              style: const TextStyle(
+            title: const Text(
+              "Mačo laikas ir vieta",
+              style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 18,
               ),
@@ -42,11 +44,6 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const QortHelpBanner(
-                    title: 'Tvarkaraščio planavimas',
-                    bullets: QortFormHelpTexts.bulkSchedule,
-                    accentColor: Colors.blue,
-                  ),
                   Text(
                     "${nameOf(match['player1_id'])} VS ${nameOf(match['player2_id'])}",
                     style: const TextStyle(
@@ -131,6 +128,14 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
                       ),
                     ),
                   ),
+                  if (incomplete)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 12),
+                      child: Text(
+                        "Pasirinkite ir datą, ir laiką.",
+                        style: TextStyle(color: Colors.orange),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -146,6 +151,10 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
                   ),
                 ),
                 onPressed: () {
+                  if ((selectedDate == null) != (selectedTime == null)) {
+                    setModalState(() => incomplete = true);
+                    return;
+                  }
                   String? isoTime;
                   if (selectedDate != null && selectedTime != null) {
                     isoTime = DateTimeUtils.toIsoUtc(
