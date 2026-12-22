@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../admin/stage_handover_screen.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -1234,7 +1235,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         winnerId: result['success'] == true ? match['winner_id']?.toString() : null,
       );
       if (result['stage_transition_ready'] == true) {
-        await _showTransitionPreviewDialog(
+        await _offerHandover(
           Map<String, dynamic>.from(result['transition_info'] as Map? ?? {}),
         );
       }
@@ -1284,7 +1285,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         );
       }
       if (result['stage_transition_ready'] == true) {
-        await _showTransitionPreviewDialog(
+        await _offerHandover(
           Map<String, dynamic>.from(result['transition_info'] as Map? ?? {}),
         );
       }
@@ -1368,187 +1369,34 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     );
   }
 
-  Future<void> _showTransitionPreviewDialog(Map<String, dynamic> info) async {
-    final qualified = (info['qualified'] as List?) ?? [];
-    final eliminated = (info['eliminated'] as List?) ?? [];
-    final stageName = info['stage_name']?.toString() ?? 'Etapas';
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        title: const Row(
-          children: [
-            Icon(LucideIcons.gitBranch, color: Color(0xFFEF9F27)),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'ETAPAS BAIGTAS',
-                style: TextStyle(
-                  color: Color(0xFFEF9F27),
-                  fontFamily: 'Anton',
-                  fontSize: 16,
-                  letterSpacing: 1.5,
-                ),
-              ),
-            ),
-          ],
+  /// Etapui pasibaigus organizatorius perduoda dalyvius toliau.
+  Future<void> _offerHandover(Map<String, dynamic> info) async {
+    if (!_isAdmin || !mounted) return;
+    final stage = _stages
+        .whereType<Map>()
+        .where((s) => s['id'] == info['stage_id'])
+        .firstOrNull;
+    if (stage == null) return;
+    final plan = await StageHandoverScreen.open(
+      context,
+      tournamentId: widget.tournament['id'].toString(),
+      stage: stage,
+      stages: _stages.whereType<Map>().toList(),
+    );
+    if (plan == null) return;
+    await TournamentEngine.processInjuries(widget.tournament['id'].toString());
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          plan.waiting.isEmpty
+              ? 'Dalyviai perduoti, mačų sudaryta: ${plan.matchCount}'
+              : 'Dalyviai perduoti. Poros bus sudarytos, kai dalyvius '
+                  'perduos ir: ${plan.waiting.join(', ')}.',
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$stageName baigtas. Peržiūrėk kas keliauja toliau:',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                '→ Į ATKRINTAMĄSIAS (${qualified.length})',
-                style: const TextStyle(
-                  color: Colors.green,
-                  fontFamily: 'Anton',
-                  fontSize: 11,
-                  letterSpacing: 1,
-                ),
-              ),
-              const SizedBox(height: 6),
-              ...qualified.map((q) {
-                final row = q is Map
-                    ? Map<String, dynamic>.from(q)
-                    : <String, dynamic>{};
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        LucideIcons.checkCircle,
-                        color: Colors.green,
-                        size: 14,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          row['name']?.toString() ??
-                              row['display_name']?.toString() ??
-                              '—',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      if (row['group'] != null)
-                        Text(
-                          row['group'].toString(),
-                          style: const TextStyle(
-                            color: Colors.white38,
-                            fontSize: 10,
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              }),
-              if (eliminated.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text(
-                  '→ Į PAGUODOS (${eliminated.length})',
-                  style: const TextStyle(
-                    color: Colors.orange,
-                    fontFamily: 'Anton',
-                    fontSize: 11,
-                    letterSpacing: 1,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                ...eliminated.map((e) {
-                  final row = e is Map
-                      ? Map<String, dynamic>.from(e)
-                      : <String, dynamic>{};
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          LucideIcons.arrowRight,
-                          color: Colors.orange,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            row['name']?.toString() ??
-                                row['display_name']?.toString() ??
-                                '—',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              'Vėliau',
-              style: TextStyle(color: Colors.white54),
-            ),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(LucideIcons.check, size: 16),
-            label: const Text('Sudėlioti poras'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEF9F27),
-              foregroundColor: Colors.black,
-            ),
-          ),
-        ],
+        backgroundColor: Colors.green,
       ),
     );
-
-    if (confirmed != true || !mounted) return;
-
-    final tournamentId =
-        info['tournament_id']?.toString() ?? widget.tournament['id'].toString();
-    final stageId = info['stage_id']?.toString();
-    if (stageId == null) {
-      _showError('Trūksta stage_id');
-      return;
-    }
-
-    try {
-      final waiting = await TournamentEngine.transitionToPlayoffs(
-        tournamentId,
-        stageId,
-        qualified,
-        eliminated,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            waiting.isEmpty
-                ? 'Poros sudėliotos! Playoff / paguoda paruošta.'
-                : 'Dalyviai perduoti. Poros bus sudarytos, kai dalyvius '
-                    'perduos ir: ${waiting.join(', ')}.',
-          ),
-          backgroundColor: Colors.green,
-        ),
-      );
-    } catch (e) {
-      _showError('Klaida sudėliojant poras: $e');
-    }
   }
 
   void _showError(String msg) {

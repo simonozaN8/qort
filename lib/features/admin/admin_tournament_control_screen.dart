@@ -28,13 +28,16 @@ import 'package:intl/intl.dart';
 import '../tournament/match_score_dialog.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/tournament_detail_screen.dart';
+import '../tournament/match_plan.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
 import 'organizer_overview.dart';
+import 'stage_handover_screen.dart';
 import 'organizer_matches_view.dart';
 import 'organizer_overview_view.dart';
 import 'organizer_participants_view.dart';
 import 'dispute_resolution_dialog.dart';
+import 'match_plan_view.dart';
 import 'match_schedule_dialog.dart';
 import 'tournament_finish_screen.dart';
 import 'tournament_composer_share_sheet.dart';
@@ -1078,10 +1081,7 @@ class _AdminTournamentControlScreenState
         });
         if (info['needs_transition'] == true) {
           setState(() => _isLoading = false);
-          _showPlayoffPreviewDialog(
-            stageId,
-            stage['name']?.toString() ?? 'Etapas',
-          );
+          _passOn(stageId);
           return;
         }
       }
@@ -1251,13 +1251,14 @@ class _AdminTournamentControlScreenState
       ? (_customVenueCtrl.text.isEmpty ? "Aikštelė" : _customVenueCtrl.text)
       : _venueType;
 
-  Future<void> _saveSettings() async {
+  /// Ar pavyko išsaugoti.
+  Future<bool> _saveSettings({bool quiet = false}) async {
     setState(() => _isLoading = true);
     try {
       final canSave = await _validateStagesBeforeSave();
       if (!canSave) {
         setState(() => _isLoading = false);
-        return;
+        return false;
       }
 
       String finalVenueType = _venueType;
@@ -1294,10 +1295,12 @@ class _AdminTournamentControlScreenState
           })
           .eq('id', widget.tournament['id']);
 
-      _showSuccess("Nustatymai sėkmingai išsaugoti!");
+      if (!quiet) _showSuccess("Nustatymai sėkmingai išsaugoti!");
       _loadData();
+      return true;
     } catch (e) {
       _showError("Klaida išsaugant nustatymus: $e");
+      return false;
     }
   }
 
@@ -1391,23 +1394,32 @@ class _AdminTournamentControlScreenState
     }
   }
 
+  /// Parodo būsimus mačus ir įrašo juos tik patvirtinus.
   Future<void> _generateGroups() async {
     final divisions = await _askMissingDivisions();
     if (divisions == null || !mounted) return;
-    setState(() => _isLoading = true);
+    final id = widget.tournament['id'].toString();
     try {
       await _writeDivisions(divisions);
-      await _saveSettings();
-      await TournamentEngine.generateTournamentMatches(
-        widget.tournament['id'].toString(),
+      if (!await _saveSettings(quiet: true) || !mounted) return;
+      final plan = await Navigator.push<MatchPlan>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MatchPlanScreen(
+            participants: List<Map<String, dynamic>>.from(_participants),
+            load: () => TournamentEngine.planMatches(id),
+            commit: TournamentEngine.commitPlan,
+          ),
+        ),
       );
-      await TournamentEngine.processInjuries(
-        widget.tournament['id'].toString(),
-      );
-      _showSuccess("Mačai sugeneruoti sėkmingai!");
+      if (plan == null || !mounted) return;
+      await TournamentEngine.processInjuries(id);
+      _showSuccess(plan.matchCount == 0
+          ? 'Dalyvių vietos paskirtos'
+          : 'Mačai sudaryti: ${plan.matchCount}');
       _loadData();
     } catch (e) {
-      _showError("Klaida generuojant mačus: $e");
+      _showError("Klaida sudarant mačus: ${planError(e)}");
     }
   }
 
@@ -1905,229 +1917,31 @@ class _AdminTournamentControlScreenState
     }
   }
 
-  String _qualifierSubtitle(dynamic q) => q['position'] != null
-      ? "${q['position']} vieta piramidėje"
-      : "Grupė ${q['group']} • ${q['points']} tšk.";
-
-  void _showPlayoffPreviewDialog(String stageId, String stageName) async {
-    setState(() => _isLoading = true);
+  Future<void> _passOn(String stageId) async {
+    // Perdavimas remiasi įrašytais, o ne ekrane pakeistais nustatymais.
+    if (!await _saveSettings(quiet: true) || !mounted) return;
+    final stage = _stages.where((s) => s['id'] == stageId).firstOrNull;
+    if (stage == null) return;
+    final id = widget.tournament['id'].toString();
+    final plan = await StageHandoverScreen.open(
+      context,
+      tournamentId: id,
+      stage: stage,
+      stages: _stages,
+    );
+    if (plan == null || !mounted) return;
     try {
-      final result = await TournamentEngine.calculatePlayoffQualifiers(
-        widget.tournament['id'].toString(),
-        stageId,
-      );
-      if (!mounted) return;
-      List<dynamic> qualified = List.from(result['qualified']);
-      List<dynamic> eliminated = List.from(result['eliminated']);
-      setState(() => _isLoading = false);
-
-      showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: const Color(0xFF1E293B),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (ctx) {
-          return StatefulBuilder(
-            builder: (BuildContext context, StateSetter setModalState) {
-              return Container(
-                height: MediaQuery.of(context).size.height * 0.85,
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            "$stageName - REZULTATŲ PERŽIŪRA",
-                            style: GoogleFonts.bebasNeue(color: QortColors.textPrimary, ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(LucideIcons.x, color: QortColors.textPrimary),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.green.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: const Text(
-                        "IŠEINA Į PAGRINDINĮ MEDĮ (KVALIFIKAVOSI)",
-                        style: TextStyle(
-                          color: Colors.green,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: qualified.length,
-                        itemBuilder: (context, index) {
-                          var q = qualified[index];
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(
-                              LucideIcons.checkCircle2,
-                              color: Colors.green,
-                            ),
-                            title: Text(
-                              q['name'],
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            subtitle: Text(
-                              _qualifierSubtitle(q),
-                              style: const TextStyle(
-                                color: QortColors.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                            trailing: TextButton(
-                              onPressed: () {
-                                _showSwapDialog(context, q, eliminated, (
-                                  replacement,
-                                ) {
-                                  setModalState(() {
-                                    qualified.remove(q);
-                                    eliminated.add(q);
-                                    eliminated.remove(replacement);
-                                    qualified.add(replacement);
-                                  });
-                                });
-                              },
-                              child: const Text(
-                                "SUKEISTI",
-                                style: TextStyle(color: Colors.orange),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFD946EF),
-                        ),
-                        icon: const Icon(
-                          LucideIcons.gitCommit,
-                          color: Colors.white,
-                        ),
-                        label: const Text(
-                          "TVIRTINTI IR PERDUOTI ŽAIDĖJUS TOLIAU",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        onPressed: () async {
-                          Navigator.pop(context);
-                          await _saveSettings();
-                          setState(() => _isLoading = true);
-
-                          try {
-                            final waiting =
-                                await TournamentEngine.transitionToPlayoffs(
-                              widget.tournament['id'].toString(),
-                              stageId,
-                              qualified,
-                              eliminated,
-                            );
-                            await TournamentEngine.processInjuries(
-                              widget.tournament['id'].toString(),
-                            );
-                            _showSuccess(
-                              waiting.isEmpty
-                                  ? "Sekantys etapai sėkmingai sugeneruoti!"
-                                  : "Dalyviai perduoti. Poros bus sudarytos, "
-                                      "kai dalyvius perduos ir: "
-                                      "${waiting.join(', ')}.",
-                            );
-                          } catch (e) {
-                            _showError(
-                              "Nepavyko perduoti: "
-                              "${e.toString().replaceFirst('Exception: ', '')}",
-                            );
-                          }
-                          _loadData();
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          );
-        },
+      await TournamentEngine.processInjuries(id);
+      _showSuccess(
+        plan.waiting.isEmpty
+            ? 'Dalyviai perduoti, mačų sudaryta: ${plan.matchCount}'
+            : 'Dalyviai perduoti. Poros bus sudarytos, kai dalyvius perduos '
+                'ir: ${plan.waiting.join(', ')}.',
       );
     } catch (e) {
-      _showError("Klaida: $e");
+      _showError('Klaida: ${planError(e)}');
     }
-  }
-
-  void _showSwapDialog(
-    BuildContext context,
-    Map<String, dynamic> playerToReplace,
-    List<dynamic> eliminated,
-    Function(Map<String, dynamic>) onSwap,
-  ) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: QortColors.background,
-        title: Text(
-          "Pakeisti žaidėją: ${playerToReplace['name']}",
-          style: const TextStyle(color: QortColors.textPrimary, fontSize: 16),
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 300,
-          child: ListView.builder(
-            itemCount: eliminated.length,
-            itemBuilder: (context, index) {
-              var e = eliminated[index];
-              return ListTile(
-                title: Text(
-                  e['name'],
-                  style: const TextStyle(color: QortColors.textPrimary),
-                ),
-                subtitle: Text(
-                  _qualifierSubtitle(e),
-                  style: const TextStyle(color: QortColors.textSecondary, fontSize: 12),
-                ),
-                trailing: const Icon(
-                  LucideIcons.arrowRightLeft,
-                  color: Colors.blue,
-                ),
-                onTap: () {
-                  onSwap(e);
-                  Navigator.pop(context);
-                },
-              );
-            },
-          ),
-        ),
-      ),
-    );
+    _loadData();
   }
 
   void _showError(String msg) {
@@ -3970,7 +3784,7 @@ class _AdminTournamentControlScreenState
               : _tournamentDivisions.first;
         });
       case OrganizerStep.createMatches:
-        _confirmGenerate();
+        _generateGroups();
       case OrganizerStep.playMatches:
         _openMatches(MatchFilter.open);
       case OrganizerStep.closed:
@@ -3978,42 +3792,12 @@ class _AdminTournamentControlScreenState
       case OrganizerStep.nextRound:
         _startNextSwissRound(stage!.id, stage.swissUnfinished);
       case OrganizerStep.passOn:
-        _showPlayoffPreviewDialog(stage!.id, stage.name);
+        _passOn(stage!.id);
       case OrganizerStep.finish:
         _openFinishScreen();
       case OrganizerStep.waitParticipants:
         break;
     }
-  }
-
-  Future<void> _confirmGenerate() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text(
-          'Sudaryti mačus?',
-          style: TextStyle(color: QortColors.textPrimary, fontSize: 18),
-        ),
-        content: Text(
-          'Mačai bus sudaryti visuose divizionuose. Dalyvių dabar: '
-          '${_participants.length}. Vėliau užsiregistravusius teks pridėti '
-          'atskirai.',
-          style: const TextStyle(color: QortColors.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Atšaukti'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Sudaryti'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true && mounted) await _generateGroups();
   }
 
   Future<void> _chooseDivisions() async {
@@ -5020,10 +4804,7 @@ class _AdminTournamentControlScreenState
                         "BAIGTI: ${stage['name']} -> PERDUOTI TOLIAU",
                         LucideIcons.gitMerge,
                         Colors.orange,
-                        () => _showPlayoffPreviewDialog(
-                          stage['id'].toString(),
-                          stage['name']?.toString() ?? 'Etapas',
-                        ),
+                        () => _passOn(stage['id'].toString()),
                         on: true,
                       ),
                     ),
