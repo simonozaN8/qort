@@ -523,6 +523,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     );
 
     if (_isParticipating) {
+      final closed = widget.tournament['finished_at'] != null ||
+          const {'finished', 'cancelled', 'archived'}
+              .contains(_tournamentStatus);
+      if (closed || _matches.isNotEmpty) return const SizedBox.shrink();
       return ElevatedButton(
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.transparent,
@@ -1810,6 +1814,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         schedulingType = _stages[0]['scheduling_type'];
       }
     }
+
+    // Perėjus į kitą etapą rodomas jo medis.
+    if (_matches.any((m) => m['stage'] != 'ladder')) isLadder = false;
 
     return Scaffold(
       backgroundColor: QortColors.background,

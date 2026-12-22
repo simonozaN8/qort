@@ -1404,17 +1404,25 @@ class _AdminTournamentControlScreenState
             .from('tournament_participants')
             .update({'is_injured': true})
             .eq('id', pId);
-        await TournamentEngine.processInjuries(
+        final count = await TournamentEngine.processInjuries(
           widget.tournament['id'].toString(),
         );
-        _showSuccess("Mačai anuliuoti (Suteiktas W/O).");
+        _showSuccess(
+          count == 0
+              ? "Trauma pažymėta. Neužbaigtų mačų su žinomu varžovu nėra."
+              : "Trauma pažymėta. Varžovams įskaityta W/O pergalių: $count.",
+        );
       } else if (action == 'undo_wo') {
-        await TournamentEngine.revertLocalInjury(
+        final kept = await TournamentEngine.revertLocalInjury(
           widget.tournament['id'].toString(),
           pId,
           uId,
         );
-        _showSuccess("Trauma atšaukta, W/O panaikintas.");
+        _showSuccess(
+          kept == 0
+              ? "Trauma atšaukta, W/O panaikintas."
+              : "Trauma atšaukta. Palikta W/O: $kept, nes varžovas jau žaidė toliau.",
+        );
       } else if (action == 'toggle_checkin') {
         await Supabase.instance.client
             .from('tournament_participants')
@@ -1772,6 +1780,10 @@ class _AdminTournamentControlScreenState
     );
   }
 
+  String _qualifierSubtitle(dynamic q) => q['position'] != null
+      ? "${q['position']} vieta piramidėje"
+      : "Grupė ${q['group']} • ${q['points']} tšk.";
+
   void _showPlayoffPreviewDialog(String stageId, String stageName) async {
     setState(() => _isLoading = true);
     try {
@@ -1855,7 +1867,7 @@ class _AdminTournamentControlScreenState
                               ),
                             ),
                             subtitle: Text(
-                              "Grupė ${q['group']} • ${q['points']} tšk.",
+                              _qualifierSubtitle(q),
                               style: const TextStyle(
                                 color: QortColors.textSecondary,
                                 fontSize: 12,
@@ -1907,19 +1919,25 @@ class _AdminTournamentControlScreenState
                           await _saveSettings();
                           setState(() => _isLoading = true);
 
-                          await TournamentEngine.transitionToPlayoffs(
-                            widget.tournament['id'].toString(),
-                            stageId,
-                            qualified,
-                            eliminated,
-                          );
-                          await TournamentEngine.processInjuries(
-                            widget.tournament['id'].toString(),
-                          );
-
-                          _showSuccess(
-                            "Sekantys etapai sėkmingai sugeneruoti!",
-                          );
+                          try {
+                            await TournamentEngine.transitionToPlayoffs(
+                              widget.tournament['id'].toString(),
+                              stageId,
+                              qualified,
+                              eliminated,
+                            );
+                            await TournamentEngine.processInjuries(
+                              widget.tournament['id'].toString(),
+                            );
+                            _showSuccess(
+                              "Sekantys etapai sėkmingai sugeneruoti!",
+                            );
+                          } catch (e) {
+                            _showError(
+                              "Nepavyko perduoti: "
+                              "${e.toString().replaceFirst('Exception: ', '')}",
+                            );
+                          }
                           _loadData();
                         },
                       ),
@@ -1963,7 +1981,7 @@ class _AdminTournamentControlScreenState
                   style: const TextStyle(color: QortColors.textPrimary),
                 ),
                 subtitle: Text(
-                  "Grupė ${e['group']} • ${e['points']} tšk.",
+                  _qualifierSubtitle(e),
                   style: const TextStyle(color: QortColors.textSecondary, fontSize: 12),
                 ),
                 trailing: const Icon(
@@ -4028,8 +4046,16 @@ class _AdminTournamentControlScreenState
         .map((s) => s['id'].toString())
         .toList();
     List<dynamic> divMatches = _existingMatches
-        .where((m) => divStageIds.contains(m['stage']))
+        .where((m) =>
+            divStageIds.contains(m['stage']) ||
+            // Piramidės iššūkiai etapo id neturi — priskiriami pagal žaidėją.
+            (m['stage'] == 'ladder' &&
+                divParticipants.any((p) => p['user_id'] == m['player1_id'])))
         .toList();
+    // Piramidėje mačų gali ir nebūti: ji prasideda, kai paskirstytos vietos.
+    final ladderStarted =
+        divStages.any((s) => _isLadderFormat(s['format']?.toString() ?? '')) &&
+            divParticipants.any((p) => p['ladder_position'] != null);
 
     bool hasMatches = divMatches.isNotEmpty;
     final isCompleted = _isClosed;
@@ -4872,7 +4898,7 @@ class _AdminTournamentControlScreenState
             on: !hasMatches,
           ),
 
-        if (hasMatches) ...[
+        if (hasMatches || ladderStarted) ...[
           if (!isCompleted) ...[
             const SizedBox(height: 15),
             _btn(
@@ -4887,9 +4913,10 @@ class _AdminTournamentControlScreenState
 
           if (!isCompleted)
             ...divStages.map((stage) {
-              bool hasActiveMatches = divMatches.any(
-                (m) => m['stage'] == stage['id'],
-              );
+              bool hasActiveMatches =
+                  _isLadderFormat(stage['format']?.toString() ?? '')
+                      ? ladderStarted
+                      : divMatches.any((m) => m['stage'] == stage['id']);
               bool hasRouting =
                   stage['advance_to'] != 'none' || stage['drop_to'] != 'none';
 

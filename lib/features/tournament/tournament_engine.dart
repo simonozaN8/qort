@@ -142,6 +142,9 @@ class TournamentEngine {
     }
   }
 
+  static bool isLadderFormat(String? format) =>
+      (format ?? '').contains('Ladder') || (format ?? '').contains('Piramidė');
+
   static bool isRoundRobinFormat(String? format) {
     final f = format ?? '';
     return f.contains('Grupės') ||
@@ -273,24 +276,26 @@ class TournamentEngine {
       return;
     }
 
-    List<dynamic> paddedParticipants = List.from(participants);
-    int nextPowerOf2 = 2;
-    while (nextPowerOf2 < paddedParticipants.length) {
-      nextPowerOf2 *= 2;
+    // Kiekvienoje poroje bent vienas žaidėjas: dviejų laisvų (BYE) pora
+    // neturėtų laimėtojo, ir medis užstrigtų.
+    int totalPlayers = 2;
+    while (totalPlayers < participants.length) {
+      totalPlayers *= 2;
     }
-    while (paddedParticipants.length < nextPowerOf2) {
-      paddedParticipants.add({'user_id': null, 'team_name': 'BYE'});
-    }
-
-    paddedParticipants.shuffle();
+    final drawn = List<dynamic>.from(participants)..shuffle();
+    final half = totalPlayers ~/ 2;
+    final firstSlots = drawn.take(half).toList();
+    final secondSlots = <dynamic>[
+      ...drawn.skip(half),
+      ...List.filled(totalPlayers - drawn.length, null),
+    ]..shuffle();
     List<Map<String, dynamic>> matchesToInsert = [];
     int matchNum = 1;
-    int totalPlayers = paddedParticipants.length;
-    int currentRoundMatches = totalPlayers ~/ 2;
+    int currentRoundMatches = half;
 
     for (int i = 0; i < currentRoundMatches; i++) {
-      String? p1 = paddedParticipants[i * 2]['user_id'];
-      String? p2 = paddedParticipants[i * 2 + 1]['user_id'];
+      String? p1 = firstSlots[i]['user_id'];
+      String? p2 = secondSlots[i]?['user_id'];
       String status = 'pending';
       String? winnerId;
       if (p1 == null && p2 != null) {
@@ -341,7 +346,8 @@ class TournamentEngine {
 
     // Placement shell'ai — NEPRIKLAUSOMAI nuo drop_to / eliminatedPlayers.
     // 99 = 3v, 98 = 5v, 97 = 7v (pralaimėtojai užpildomi vėliau).
-    if (playThird && totalPlayers >= 4) {
+    // Skaičiuojami tikri dalyviai: su BYE vietų mačui pritrūktų varžovo.
+    if (playThird && participants.length >= 4) {
       matchesToInsert.add({
         'tournament_id': tournamentId,
         'stage': stageId,
@@ -359,7 +365,7 @@ class TournamentEngine {
       });
     }
 
-    if (playAll && totalPlayers >= 8) {
+    if (playAll && participants.length >= 8) {
       matchesToInsert.add({
         'tournament_id': tournamentId,
         'stage': stageId,
@@ -427,13 +433,18 @@ class TournamentEngine {
     String tournamentId,
     List<dynamic> participants,
   ) async {
-    bool needsAssigning = participants.any((p) => p['ladder_position'] == null);
-    if (!needsAssigning) return;
-    for (int i = 0; i < participants.length; i++) {
+    var last = 0;
+    for (final p in participants) {
+      final position = int.tryParse('${p['ladder_position']}') ?? 0;
+      if (position > last) last = position;
+    }
+    // Jau užimtos vietos nekeičiamos, vėliau prisijungę stoja į galą.
+    for (final p in participants) {
+      if (p['ladder_position'] != null) continue;
       await client
           .from('tournament_participants')
-          .update({'ladder_position': i + 1})
-          .eq('id', participants[i]['id']);
+          .update({'ladder_position': ++last})
+          .eq('id', p['id']);
     }
   }
 
@@ -452,6 +463,7 @@ class TournamentEngine {
     bool allowTies = false;
     int advancingCount = 2;
     String format = 'Round Robin (Grupės)';
+    String division = 'Visi';
 
     if (tRes['stages_config'] != null) {
       stages = tRes['stages_config'] is List
@@ -461,6 +473,7 @@ class TournamentEngine {
       if (currentStageConfig.isNotEmpty) {
         var sConf = currentStageConfig.first;
         format = sConf['format'] ?? 'Round Robin (Grupės)';
+        division = sConf['division']?.toString() ?? 'Visi';
         advancingCount =
             int.tryParse(sConf['advancing_players']?.toString() ?? '2') ?? 2;
         allowTies = sConf['allow_ties'] == true;
@@ -484,6 +497,28 @@ class TournamentEngine {
         .limit(QueryLimits.tournamentParticipants);
 
     List<Map<String, dynamic>> qualified = [], eliminated = [];
+
+    if (isLadderFormat(format)) {
+      final ranked = participants
+          .where((p) =>
+              p['ladder_position'] != null &&
+              (division == 'Visi' ||
+                  p['division'] == null ||
+                  p['division'] == division))
+          .toList()
+        ..sort((a, b) => (a['ladder_position'] as int)
+            .compareTo(b['ladder_position'] as int));
+      for (final (i, p) in ranked.indexed) {
+        (i < advancingCount ? qualified : eliminated).add({
+          'user_id': p['user_id'],
+          'name': p['team_name'] ?? 'Nežinomas',
+          'group': 'Piramidė',
+          'position': p['ladder_position'],
+          'points': 0,
+        });
+      }
+      return {'qualified': qualified, 'eliminated': eliminated};
+    }
 
     if (format.contains('Kvalifikacija') || format.contains('Elimination')) {
       for (var m in matches) {
@@ -579,6 +614,13 @@ class TournamentEngine {
     var dropList = stages.where((s) => s['id'] == dropTargetId).toList();
     var dropStage = dropList.isNotEmpty ? dropList.first : null;
 
+    for (final target in [
+      if (finalQualifiers.isNotEmpty) advanceStage,
+      if (finalEliminated.isNotEmpty) dropStage,
+    ]) {
+      if (target != null) await _ensureStageNotStarted(tournamentId, target);
+    }
+
     if (advanceStage != null && finalQualifiers.isNotEmpty) {
       await client
           .from('matches')
@@ -640,6 +682,25 @@ class TournamentEngine {
     }
   }
 
+  /// Pakartotinai perduodant etapo poros sudaromos iš naujo, todėl jau
+  /// sužaisti ar įvesti rezultatai dingtų.
+  static Future<void> _ensureStageNotStarted(
+    String tournamentId,
+    Map stage,
+  ) async {
+    final matches = await _fetchAll('matches', tournamentId);
+    final started = matches.where((m) =>
+        m['stage'] == stage['id'] &&
+        !isByeMatch(m) &&
+        const {'completed', 'played_waiting', 'disputed'}
+            .contains(m['status']));
+    if (started.isEmpty) return;
+    throw Exception(
+      'etape „${stage['name'] ?? stage['id']}“ jau yra sužaistų mačų '
+      '(${started.length}), todėl porų iš naujo sudaryti negalima',
+    );
+  }
+
   static Future<void> adminSwapParticipant(
     String matchId,
     int playerSlot,
@@ -663,16 +724,136 @@ class TournamentEngine {
     }
   }
 
-  static Future<void> processInjuries(String tournamentId) async {
-    // Sutrumpinta dėl vietos
+  /// Traumuotų dalyvių likusius mačus įskaito varžovams (W/O). Grąžina kiek.
+  ///
+  /// Įvesti, bet nepatvirtinti ar ginčijami rezultatai neliečiami.
+  static Future<int> processInjuries(String tournamentId) async {
+    final client = Supabase.instance.client;
+    final injured = {
+      for (final p in await _fetchAll('tournament_participants', tournamentId))
+        if (p['is_injured'] == true) p['user_id'],
+    };
+    if (injured.isEmpty) return 0;
+    final tournament = await client
+        .from('tournaments')
+        .select()
+        .eq('id', tournamentId)
+        .single();
+    if (tournament['finished_at'] != null ||
+        tournament['status'] == 'cancelled') {
+      return 0;
+    }
+
+    var count = 0;
+    // Laimėtojas gali patekti pas kitą traumuotą — kartojama, kol yra ką.
+    while (true) {
+      final open = (await _fetchAll('matches', tournamentId)).where((m) =>
+          m['player1_id'] != null &&
+          m['player2_id'] != null &&
+          !const {'completed', 'cancelled', 'played_waiting', 'disputed'}
+              .contains(m['status']) &&
+          // Abu traumuoti — laimėtojo nėra, sprendžia organizatorius.
+          injured.contains(m['player1_id']) !=
+              injured.contains(m['player2_id']));
+      if (open.isEmpty) return count;
+      for (final m in open.toList()) {
+        final firstOut = injured.contains(m['player1_id']);
+        final res = await finalizeMatchAndAdvance(
+          matchId: m['id'].toString(),
+          walkoverWinnerId: m[firstOut ? 'player2_id' : 'player1_id'],
+          injuredUserId: m[firstOut ? 'player1_id' : 'player2_id'],
+          completionNote: 'Varžovo trauma',
+          adminOverride: true,
+        );
+        if (res['success'] != true) {
+          throw Exception(res['message'] ?? 'nepavyko įskaityti W/O');
+        }
+        count++;
+      }
+    }
   }
 
-  static Future<void> revertLocalInjury(
+  /// Atšaukia traumą ir dėl jos įskaitytas technines pergales. Grąžina, kiek
+  /// jų liko, nes laimėtojas jau žaidė toliau.
+  static Future<int> revertLocalInjury(
     String tournamentId,
     String participantId,
     String userId,
   ) async {
-    // Sutrumpinta dėl vietos
+    final client = Supabase.instance.client;
+    await client
+        .from('tournament_participants')
+        .update({'is_injured': false})
+        .eq('id', participantId);
+
+    final all = await _fetchAll('matches', tournamentId);
+    final walkovers = all.where((m) {
+      final details = m['match_details'];
+      return m['status'] == 'completed' &&
+          details is Map &&
+          details['injured_user_id'] == userId;
+    }).toList()
+      // Nuo vėliausių: vietų mačai (50+), tada paskutiniai raundai.
+      ..sort((a, b) => _round(b).compareTo(_round(a)));
+
+    var kept = 0;
+    for (final m in walkovers) {
+      final next = _slotsFilledBy(m, all);
+      if (next.any((slot) => !const {'pending', 'scheduled', 'active', 'ready'}
+          .contains(slot.$1['status']))) {
+        kept++;
+        continue;
+      }
+      for (final (match, column) in next) {
+        await client
+            .from('matches')
+            .update({column: null}).eq('id', match['id'] as String);
+        match[column] = null;
+      }
+      final details = Map<String, dynamic>.from(m['match_details'] as Map)
+        ..removeWhere((key, _) => const {
+              'walkover',
+              'injured_user_id',
+              'score_str',
+              'completion_note',
+            }.contains(key));
+      final reset = {
+        'status': 'pending',
+        'winner_id': null,
+        'completed_at': null,
+        'match_details': details,
+      };
+      await client.from('matches').update(reset).eq('id', m['id'] as String);
+      m.addAll(reset);
+    }
+    return kept;
+  }
+
+  static int _round(Map<String, dynamic> m) =>
+      int.tryParse('${m['round']}') ?? 1;
+
+  /// To paties etapo vėlesnių mačų vietos, į kurias pateko [match] dalyviai:
+  /// laimėtojas — į kitą raundą, pralaimėtojas — į mačą dėl vietos.
+  static List<(Map<String, dynamic>, String)> _slotsFilledBy(
+    Map<String, dynamic> match,
+    List<Map<String, dynamic>> all,
+  ) {
+    final round = _round(match);
+    // Grupėse visi mačai yra 1 raundo, vietų mačai toliau neveda.
+    if (round >= 50 || match['group_name'] != null) return const [];
+    final winner = match['winner_id'];
+    final loser = match['player1_id'] == winner
+        ? match['player2_id']
+        : match['player1_id'];
+    return [
+      for (final m in all)
+        if (m['stage'] == match['stage'] &&
+            (_round(m) == round + 1 || _round(m) >= 50))
+          for (final column in ['player1_id', 'player2_id'])
+            if (m[column] != null &&
+                m[column] == (_round(m) >= 50 ? loser : winner))
+              (m, column),
+    ];
   }
 
   // =========================================================================
@@ -701,6 +882,7 @@ class TournamentEngine {
     String? completionNote,
     String? scoreStr,
     String? walkoverWinnerId,
+    String? injuredUserId,
     bool adminOverride = false,
   }) async {
     final client = Supabase.instance.client;
@@ -760,17 +942,6 @@ class TournamentEngine {
       };
     }
 
-    // GUARD 4: ankstesnis etapas
-    final stageCheck = await _validateStageOrder(match);
-    if (stageCheck['valid'] != true) {
-      return {
-        'success': false,
-        'error': 'previous_stage_incomplete',
-        'message': stageCheck['message']?.toString() ??
-            'Ankstesnis etapas dar nebaigtas',
-      };
-    }
-
     final updatePayload = <String, dynamic>{
       'status': 'completed',
       'winner_id': winnerId,
@@ -795,6 +966,8 @@ class TournamentEngine {
       }
       details.remove('walkover');
       if (isWalkover) details['walkover'] = true;
+      details.remove('injured_user_id');
+      if (injuredUserId != null) details['injured_user_id'] = injuredUserId;
       updatePayload['match_details'] = details;
     }
 
@@ -844,75 +1017,6 @@ class TournamentEngine {
     };
   }
 
-  /// Ar mačo etapas gali būti žaidžiamas (ankstesni feed'inantys etapai baigti).
-  static Future<Map<String, dynamic>> _validateStageOrder(
-    Map<String, dynamic> match,
-  ) async {
-    final tournamentId = match['tournament_id']?.toString();
-    final matchStage = match['stage']?.toString();
-    if (tournamentId == null ||
-        matchStage == null ||
-        matchStage.isEmpty ||
-        matchStage == 'null') {
-      return {'valid': true};
-    }
-
-    final client = Supabase.instance.client;
-    final tournament = await client
-        .from('tournaments')
-        .select('stages_config')
-        .eq('id', tournamentId)
-        .maybeSingle();
-    if (tournament == null) return {'valid': true};
-
-    final stagesRaw = tournament['stages_config'];
-    final stages = stagesRaw is List
-        ? List<Map<String, dynamic>>.from(
-            stagesRaw.map((e) => Map<String, dynamic>.from(e as Map)),
-          )
-        : <Map<String, dynamic>>[];
-    if (stages.isEmpty) return {'valid': true};
-
-    var currentStageIndex = -1;
-    for (var i = 0; i < stages.length; i++) {
-      if (stages[i]['id']?.toString() == matchStage) {
-        currentStageIndex = i;
-        break;
-      }
-    }
-    if (currentStageIndex <= 0) return {'valid': true};
-
-    for (var i = 0; i < currentStageIndex; i++) {
-      final prevStage = stages[i];
-      final prevId = prevStage['id']?.toString();
-      if (prevId == null) continue;
-
-      final advanceTo = prevStage['advance_to']?.toString();
-      final dropTo = prevStage['drop_to']?.toString();
-      final feedsIntoUs =
-          advanceTo == matchStage || dropTo == matchStage;
-      if (!feedsIntoUs) continue;
-
-      final incomplete = await client
-          .from('matches')
-          .select('id')
-          .eq('tournament_id', tournamentId)
-          .eq('stage', prevId)
-          .neq('status', 'completed')
-          .limit(QueryLimits.tournamentMatches);
-      final count = (incomplete as List).length;
-      if (count > 0) {
-        return {
-          'valid': false,
-          'message':
-              'Ankstesnis etapas dar nebaigtas ($count mačų liko: ${prevStage['name'] ?? prevId})',
-        };
-      }
-    }
-
-    return {'valid': true};
-  }
-
   /// Viešas helperis: ar etapas baigtas ir reikia transition preview.
   static Future<Map<String, dynamic>> checkStageCompletion(
     Map<String, dynamic> match,
@@ -951,6 +1055,7 @@ class TournamentEngine {
         .eq('tournament_id', tournamentId)
         .eq('stage', stageId)
         .neq('status', 'completed')
+        .neq('status', 'cancelled')
         .limit(QueryLimits.tournamentMatches);
     if ((incomplete as List).isNotEmpty) {
       return {'stage_completed': false};

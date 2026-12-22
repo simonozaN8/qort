@@ -149,6 +149,8 @@ BEGIN
   UPDATE public.events SET status = 'in_progress' WHERE id = current_setting('qt.e')::uuid;
   INSERT INTO public.matches (tournament_id, stage, round, match_num, player1_id, player2_id, status)
   VALUES (current_setting('qt.t')::uuid, 'S1', 1, 1, current_setting('qt.x')::uuid, auth.uid(), 'pending');
+  UPDATE public.matches SET status = 'completed', winner_id = auth.uid(), score_p1 = '0', score_p2 = '2'
+  WHERE tournament_id = current_setting('qt.t')::uuid;
   v := public.finalize_tournament_results(current_setting('qt.t')::uuid,
     (SELECT jsonb_agg(jsonb_build_object('participant_id', id, 'final_place', 1))
      FROM public.tournament_participants WHERE tournament_id = current_setting('qt.t')::uuid));

@@ -95,7 +95,11 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   // Sponsor logotipai dabar per `event_sponsors` lentelę.
   final List<_SponsorDraft> _sponsors = [];
 
+  /// Redaguojant `tournament_id` rodo, kuriam esamam turnyrui priklauso.
   final List<Map<String, dynamic>> _divisions = [];
+
+  /// Įkelto renginio viršelis: nuotrauka, apvertimas, filtras.
+  (String?, bool, String) _loadedCover = (null, false, 'original');
   final ImagePicker _picker = ImagePicker();
   String? _existingCoverUrl;
   bool _loadingEdit = false;
@@ -201,6 +205,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       _flipHorizontal = eventMap['image_flip_horizontal'] == true;
       _coverFilterPreset =
           eventMap['cover_filter_preset']?.toString() ?? 'original';
+      _loadedCover = (_existingCoverUrl, _flipHorizontal, _coverFilterPreset);
 
       if (eventMap['start_date'] != null) {
         _startDate = DateTime.parse(eventMap['start_date'].toString());
@@ -267,6 +272,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           divMeta = Map<String, dynamic>.from(divsJson.first as Map);
         }
         _divisions.add({
+          'tournament_id': t['id'],
           'name': divName,
           'gender': t['gender_category'] ?? divMeta['gender'] ?? 'Atvira',
           'format': t['team_format'] ?? divMeta['format'] ?? '1v1',
@@ -1122,6 +1128,62 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
 
   // Sponsor logo picking is handled by `_addSponsorDraft()`.
 
+  bool _coverChanged(String? imageUrl) =>
+      imageUrl != _loadedCover.$1 ||
+      _flipHorizontal != _loadedCover.$2 ||
+      _coverFilterPreset != _loadedCover.$3;
+
+  Future<List<Map<String, dynamic>>> _existingTournaments(
+    String eventId,
+  ) =>
+      Supabase.instance.client
+          .from('tournaments')
+          .select('id, name, divisions')
+          .eq('event_id', eventId);
+
+  static String? _divisionName(Map<String, dynamic> tournament) {
+    final list = tournament['divisions'];
+    return list is List && list.isNotEmpty && list.first is Map
+        ? (list.first as Map)['name']?.toString()
+        : null;
+  }
+
+  /// Pašalinta ir tuo pačiu vardu vėl pridėta kategorija — tas pats turnyras.
+  void _matchDivisionsToExisting(List<Map<String, dynamic>> existing) {
+    final free = _removedTournaments(existing);
+    for (final div in _divisions) {
+      if (div['tournament_id'] != null) continue;
+      final i = free.indexWhere((t) => _divisionName(t) == div['name']);
+      if (i >= 0) div['tournament_id'] = free.removeAt(i)['id'];
+    }
+  }
+
+  List<Map<String, dynamic>> _removedTournaments(
+    List<Map<String, dynamic>> existing,
+  ) {
+    final kept = {for (final d in _divisions) d['tournament_id']};
+    return existing.where((t) => !kept.contains(t['id'])).toList();
+  }
+
+  Future<void> _ensureNoParticipants(
+    List<Map<String, dynamic>> tournaments,
+  ) async {
+    for (final t in tournaments) {
+      for (final table in ['tournament_participants', 'matches']) {
+        final rows = await Supabase.instance.client
+            .from(table)
+            .select('id')
+            .eq('tournament_id', t['id'] as String)
+            .limit(1);
+        if (rows.isNotEmpty) {
+          throw 'kategorijoje „${_divisionName(t) ?? t['name']}“ jau yra '
+              'dalyvių ar mačų, todėl jos pašalinti negalima. '
+              'Turnyrą galite atšaukti jo valdymo lange.';
+        }
+      }
+    }
+  }
+
   Map<String, dynamic> _coverFieldsForInsert(String? imageUrl) => {
         if (imageUrl != null) 'image_url': imageUrl,
         'cover_source': 'organizer_upload',
@@ -1518,8 +1580,21 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
 
       late final String eventId;
 
+      Map<String, dynamic>? existingEvent;
+
       if (_isEditMode) {
         eventId = widget.editEventId!;
+        existingEvent = await Supabase.instance.client
+            .from('events')
+            .select('owner_id, approval_status')
+            .eq('id', eventId)
+            .single();
+        final existing = await _existingTournaments(eventId);
+        _matchDivisionsToExisting(existing);
+        // Prieš bet ką įrašant: kategorijos su dalyviais ištrinti negalima.
+        final removed = _removedTournaments(existing);
+        await _ensureNoParticipants(removed);
+
         await Supabase.instance.client
             .from('events')
             .update(eventPayload)
@@ -1530,10 +1605,12 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           await PricingTierService.remove(tier.id);
         }
 
-        await Supabase.instance.client
-            .from('tournaments')
-            .delete()
-            .eq('event_id', eventId);
+        for (final t in removed) {
+          await Supabase.instance.client
+              .from('tournaments')
+              .delete()
+              .eq('id', t['id'] as String);
+        }
       } else {
         final eventResponse = await Supabase.instance.client
             .from('events')
@@ -1596,14 +1673,15 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
 
       // sponsor_image_url legacy no longer used (event_sponsors table)
 
-      final tournamentStatus =
-          !_isEditMode && _isSuperAdmin ? 'open' : 'draft';
+      final isPublished = existingEvent == null
+          ? _isSuperAdmin
+          : existingEvent['approval_status'] ==
+              EventOrganizerPolicy.approvalApproved;
 
       List<Map<String, dynamic>> tournamentsToInsert = [];
-      for (var div in _divisions) {
-        tournamentsToInsert.add({
-          'event_id': eventId,
-          'owner_id': userId,
+      for (final division in _divisions) {
+        final div = {...division}..remove('tournament_id');
+        final fields = {
           'name': "${_nameCtrl.text.trim()} - ${div['name']}",
           'sport': _selectedSport,
           'location': _locationCtrl.text.trim(),
@@ -1617,7 +1695,6 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           'prize_pool': _prizeCtrl.text.trim(),
           'start_date': _startDate.toIso8601String(),
           'end_date': _endDate.toIso8601String(),
-          'status': tournamentStatus,
           'gender_category': div['gender'], // Išsaugome specifinę lytį
           'team_format': div['format'],
           'format_code': div['format_code']?.toString() ?? '1v1',
@@ -1631,14 +1708,32 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           'max_rp': 3000,
           'min_xp': int.tryParse(_minXpCtrl.text) ?? 0,
           'divisions': [div],
-          ..._coverFieldsForInsert(mainImgUrl),
           'gender': _genderCodeForDivision(div),
-        });
+        };
+        final tournamentId = division['tournament_id']?.toString();
+        if (tournamentId == null) {
+          tournamentsToInsert.add({
+            ...fields,
+            ..._coverFieldsForInsert(mainImgUrl),
+            'event_id': eventId,
+            'owner_id': existingEvent?['owner_id'] ?? userId,
+            'status': isPublished ? 'open' : 'draft',
+          });
+        } else {
+          // Esamas turnyras atnaujinamas vietoje: dalyviai, mačai, etapai,
+          // būsena ir pulte parinktas viršelis lieka.
+          await Supabase.instance.client.from('tournaments').update({
+            ...fields,
+            if (_coverChanged(mainImgUrl)) ..._coverFieldsForInsert(mainImgUrl),
+          }).eq('id', tournamentId);
+        }
       }
 
-      await Supabase.instance.client
-          .from('tournaments')
-          .insert(tournamentsToInsert);
+      if (tournamentsToInsert.isNotEmpty) {
+        await Supabase.instance.client
+            .from('tournaments')
+            .insert(tournamentsToInsert);
+      }
 
       if (mounted) {
         if (_isEditMode) {
