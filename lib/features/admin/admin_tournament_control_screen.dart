@@ -26,6 +26,8 @@ import 'package:intl/intl.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
+import 'organizer_overview.dart';
+import 'organizer_overview_view.dart';
 import 'tournament_finish_screen.dart';
 import 'tournament_composer_share_sheet.dart';
 import 'tournament_composer_preview.dart';
@@ -58,14 +60,14 @@ class _AdminTournamentControlScreenState
   String? _eventStatus;
   List<dynamic> _participants = [];
   List<dynamic> _existingMatches = [];
-  List<dynamic> _disputedMatches = [];
   Map<String, bool> _globalInjuries = {};
 
   List<Map<String, dynamic>> _stages = [];
 
   List<String> _tournamentDivisions = [];
-  List<String> _tabs = ["BENDRA INFO"];
-  String _selectedTab = "BENDRA INFO";
+  static const _nowTab = 'DABAR';
+  List<String> _tabs = [_nowTab, "BENDRA INFO"];
+  String _selectedTab = _nowTab;
 
   bool _isParticipantsExpanded = false;
   final Map<String, String> _orphanGroupByUserId = {};
@@ -802,7 +804,7 @@ class _AdminTournamentControlScreenState
         }
       }
 
-      _tabs = ["BENDRA INFO"];
+      _tabs = [_nowTab, "BENDRA INFO"];
       if (_tournamentDivisions.isNotEmpty) {
         _tabs.addAll(_tournamentDivisions);
       } else {
@@ -839,7 +841,6 @@ class _AdminTournamentControlScreenState
           .select()
           .eq('tournament_id', tId)
           .limit(QueryLimits.tournamentMatches);
-      final dMatches = mData.where((m) => m['status'] == 'disputed').toList();
 
       // Sponsors (event-level)
       final eventId = widget.tournament['event_id']?.toString();
@@ -927,7 +928,6 @@ class _AdminTournamentControlScreenState
           _participants = pData;
           _globalInjuries = tempGlobalInjuries;
           _existingMatches = mData;
-          _disputedMatches = dMatches;
           _eventSponsors = sponsors;
           _isLoading = false;
         });
@@ -1265,7 +1265,7 @@ class _AdminTournamentControlScreenState
 
   /// Dalyviams be diviziono leidžia jį parinkti. Grąžina parinktus divizionus
   /// pagal dalyvio id arba null, jei organizatorius persigalvojo.
-  Future<Map<String, String>?> _askMissingDivisions() {
+  Future<Map<String, String>?> _askMissingDivisions({bool generate = true}) {
     final missing = TournamentEngine.withoutDivision(
       List<Map<String, dynamic>>.from(_participants),
       stages: _stages,
@@ -1320,9 +1320,11 @@ class _AdminTournamentControlScreenState
             TextButton(
               onPressed: () => Navigator.pop(ctx, chosen),
               child: Text(
-                chosen.length == missing.length
-                    ? 'Generuoti mačus'
-                    : 'Generuoti be neparinktų',
+                !generate
+                    ? 'Išsaugoti'
+                    : chosen.length == missing.length
+                        ? 'Generuoti mačus'
+                        : 'Generuoti be neparinktų',
               ),
             ),
           ],
@@ -1331,19 +1333,23 @@ class _AdminTournamentControlScreenState
     );
   }
 
+  Future<void> _writeDivisions(Map<String, String> divisions) async {
+    for (final MapEntry(key: id, value: division) in divisions.entries) {
+      final saved = await Supabase.instance.client
+          .from('tournament_participants')
+          .update({'division': division})
+          .eq('id', id)
+          .select('id');
+      if (saved.isEmpty) throw Exception('nepavyko įrašyti diviziono');
+    }
+  }
+
   Future<void> _generateGroups() async {
     final divisions = await _askMissingDivisions();
     if (divisions == null || !mounted) return;
     setState(() => _isLoading = true);
     try {
-      for (final MapEntry(key: id, value: division) in divisions.entries) {
-        final saved = await Supabase.instance.client
-            .from('tournament_participants')
-            .update({'division': division})
-            .eq('id', id)
-            .select('id');
-        if (saved.isEmpty) throw Exception('nepavyko įrašyti diviziono');
-      }
+      await _writeDivisions(divisions);
       await _saveSettings();
       await TournamentEngine.generateTournamentMatches(
         widget.tournament['id'].toString(),
@@ -1913,7 +1919,7 @@ class _AdminTournamentControlScreenState
                 _showSuccess("Ginčas išspręstas!");
                 if (result['stage_transition_ready'] == true) {
                   _showSuccess(
-                    'Etapas baigtas — naudok „BAIGTI → PERDUOTI TOLIAU“ poroms.',
+                    'Etapas baigtas. Perduokite dalyvius toliau lange „Dabar“.',
                   );
                 }
                 _loadData();
@@ -2305,9 +2311,11 @@ class _AdminTournamentControlScreenState
                       20,
                       24 + MediaQuery.of(context).padding.bottom + 48,
                     ),
-                    child: _selectedTab == "BENDRA INFO"
-                        ? _buildBendraInfo()
-                        : _buildDivisionView(_selectedTab),
+                    child: switch (_selectedTab) {
+                      _nowTab => _buildOverview(),
+                      "BENDRA INFO" => _buildBendraInfo(),
+                      _ => _buildDivisionView(_selectedTab),
+                    },
                   ),
                 ),
               ],
@@ -2324,76 +2332,6 @@ class _AdminTournamentControlScreenState
       }
     }
     return 'Žaidėjas';
-  }
-
-  Widget _buildDisputesSection() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.red.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.red.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(LucideIcons.shieldAlert, color: Colors.red, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                'GINČAI (${_disputedMatches.length})',
-                style: GoogleFonts.bebasNeue(
-                  color: Colors.red,
-                  fontSize: 22,
-                  letterSpacing: 1,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ..._disputedMatches.map((match) {
-            final p1 = _participantDisplayName(match['player1_id']);
-            final p2 = _participantDisplayName(match['player2_id']);
-            final stage = _stageDisplayName(
-              match['stage']?.toString() ?? '',
-              _stages,
-            );
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '• $p1 vs $p2 ($stage)',
-                      style: const TextStyle(
-                        color: QortColors.textPrimary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: () => _resolveDisputeDialog(
-                      Map<String, dynamic>.from(match as Map),
-                    ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      backgroundColor: Colors.red.withValues(alpha: 0.15),
-                    ),
-                    child: const Text(
-                      'SPRĘSTI',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
-        ],
-      ),
-    );
   }
 
   Set<String> _routingTargetStageIds() {
@@ -3973,6 +3911,215 @@ class _AdminTournamentControlScreenState
     );
   }
 
+  Widget _buildOverview() {
+    final now = DateTime.now();
+    final overview = OrganizerOverview.of(
+      closed: _isClosed,
+      stages: _stages,
+      matches: List<Map<String, dynamic>>.from(_existingMatches),
+      participants: List<Map<String, dynamic>>.from(_participants),
+      divisions: _tournamentDivisions,
+      hasFee: _pricingTiers.isEmpty
+          ? ((widget.tournament['entry_fee'] as num?) ?? 0) > 0
+          : _pricingTiers.any((t) => t.price > 0),
+      now: now,
+    );
+    return OrganizerOverviewView(
+      tournamentName: widget.tournament['name']?.toString() ?? 'Turnyras',
+      overview: overview,
+      now: now,
+      cancelled: _isCancelled,
+      onStep: _onOverviewStep,
+      onAlert: (alert) => _onOverviewAlert(alert, overview),
+      onSchedule: () =>
+          _openBulkScheduler(_existingMatches, _participants, _stages),
+      onBroadcast: _showBroadcastDialog,
+      onFinish: _openFinishScreen,
+      extra: [
+        const SizedBox(height: 12),
+        _buildOrphanParticipantsCard(),
+      ],
+    );
+  }
+
+  void _onOverviewStep(OrganizerStep step, StageProgress? stage) {
+    switch (step) {
+      case OrganizerStep.addStages || OrganizerStep.chooseRouting:
+        setState(() {
+          _selectedTab = _tournamentDivisions.contains(stage?.division)
+              ? stage!.division
+              : _tournamentDivisions.first;
+        });
+      case OrganizerStep.createMatches:
+        _confirmGenerate();
+      case OrganizerStep.playMatches || OrganizerStep.closed:
+        _goToMatches();
+      case OrganizerStep.nextRound:
+        _startNextSwissRound(stage!.id, stage.swissUnfinished);
+      case OrganizerStep.passOn:
+        _showPlayoffPreviewDialog(stage!.id, stage.name);
+      case OrganizerStep.finish:
+        _openFinishScreen();
+      case OrganizerStep.waitParticipants:
+        break;
+    }
+  }
+
+  Future<void> _confirmGenerate() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text(
+          'Sudaryti mačus?',
+          style: TextStyle(color: QortColors.textPrimary, fontSize: 18),
+        ),
+        content: Text(
+          'Mačai bus sudaryti visuose divizionuose. Dalyvių dabar: '
+          '${_participants.length}. Vėliau užsiregistravusius teks pridėti '
+          'atskirai.',
+          style: const TextStyle(color: QortColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Atšaukti'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sudaryti'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _generateGroups();
+  }
+
+  Future<void> _onOverviewAlert(
+    OrganizerAlert alert,
+    OrganizerOverview overview,
+  ) async {
+    switch (alert) {
+      case OrganizerAlert.disputed:
+        if (overview.disputed.length == 1) {
+          _resolveDisputeDialog(overview.disputed.first);
+          return;
+        }
+        _showOverviewList('Ginčijami rezultatai', [
+          for (final m in overview.disputed)
+            (_matchLabel(m), () => _resolveDisputeDialog(m)),
+        ], action: 'Spręsti');
+      case OrganizerAlert.withoutDivision:
+        final divisions = await _askMissingDivisions(generate: false);
+        if (divisions == null || divisions.isEmpty || !mounted) return;
+        setState(() => _isLoading = true);
+        try {
+          await _writeDivisions(divisions);
+          _showSuccess('Divizionai išsaugoti');
+        } catch (e) {
+          _showError('Klaida: $e');
+        }
+        _loadData();
+      case OrganizerAlert.unscheduled:
+        _openBulkScheduler(overview.unscheduled, _participants, _stages);
+      case OrganizerAlert.overdue:
+        _showOverviewList('Laikas praėjo, rezultato nėra', [
+          for (final m in overview.overdue) (_matchLabel(m), null),
+        ], openMatches: true);
+      case OrganizerAlert.unconfirmed:
+        _showOverviewList('Laukia varžovo patvirtinimo', [
+          for (final m in overview.unconfirmed) (_matchLabel(m), null),
+        ], openMatches: true);
+      case OrganizerAlert.unpaid:
+        _showOverviewList('Nesumokėjo', [
+          for (final p in overview.unpaid)
+            (
+              p['team_name']?.toString() ?? 'Žaidėjas',
+              () => _handleParticipantAction('toggle_payment', p),
+            ),
+        ], action: 'Gauta grynais');
+      case OrganizerAlert.notPlayed:
+        _showOverviewList('Dar nežaidė nė karto', [
+          for (final p in overview.notPlayed)
+            (p['team_name']?.toString() ?? 'Žaidėjas', null),
+        ]);
+    }
+  }
+
+  String _matchLabel(Map<String, dynamic> m) {
+    final time = m['scheduled_time'] == null
+        ? ''
+        : '\n${DateFormat('MM-dd HH:mm').format(DateTimeUtils.fromIso(m['scheduled_time'].toString()))}';
+    return '${_participantDisplayName(m['player1_id'])} – '
+        '${_participantDisplayName(m['player2_id'])}$time';
+  }
+
+  void _showOverviewList(
+    String title,
+    List<(String, VoidCallback?)> rows, {
+    String action = '',
+    bool openMatches = false,
+  }) {
+    final p = context.qortPalette;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final (label, onTap) in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: TextStyle(color: p.textPrimary, fontSize: 14),
+                        ),
+                      ),
+                      if (onTap != null)
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            onTap();
+                          },
+                          child: Text(action),
+                        ),
+                    ],
+                  ),
+                ),
+              if (openMatches)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _goToMatches();
+                  },
+                  child: const Text('Atidaryti mačus'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBendraInfo() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4031,13 +4178,6 @@ class _AdminTournamentControlScreenState
         const SizedBox(height: 30),
 
         _buildDeferredRoutingBanner(),
-
-        _buildOrphanParticipantsCard(),
-
-        if (_disputedMatches.isNotEmpty) ...[
-          _buildDisputesSection(),
-          const SizedBox(height: 20),
-        ],
 
         if (_isSuperAdmin) ...[
           _buildEventLifecycleSection(),

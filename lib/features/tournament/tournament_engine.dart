@@ -338,7 +338,7 @@ class TournamentEngine {
     final rows = <Map<String, dynamic>>[];
     for (final stage in swiss) {
       final forced = forceStageId != null;
-      if (!forced && _alreadyPassedOn(stage, stages, matches)) continue;
+      if (!forced && alreadyPassedOn(stage, stages, matches)) continue;
       final groups = swissGroupsWithRoundsLeft(stage, matches, participants);
       if (groups.isEmpty) continue;
       final first =
@@ -393,7 +393,7 @@ class TournamentEngine {
 
   /// Ar etapo dalyviai jau perduoti toliau. Kai į tą patį etapą veda keli,
   /// žiūrima, ar savo dalyvius perdavė būtent [stage].
-  static bool _alreadyPassedOn(
+  static bool alreadyPassedOn(
     Map stage,
     List stages,
     List<Map<String, dynamic>> matches,
@@ -1509,7 +1509,7 @@ class TournamentEngine {
         m['status'] != 'cancelled')) {
       return {'stage_completed': false};
     }
-    final passedOn = _alreadyPassedOn(stage, stages, matches);
+    final passedOn = alreadyPassedOn(stage, stages, matches);
     if (!passedOn && isSwissFormat(stage['format']?.toString())) {
       final participants =
           await _fetchAll('tournament_participants', tournamentId);
@@ -1735,11 +1735,11 @@ class TournamentEngine {
     final stages = config is List ? config.whereType<Map>() : const <Map>[];
     if (stages.any((s) =>
         isSwissFormat(s['format']?.toString()) &&
-        !_alreadyPassedOn(s, stages.toList(), matches))) {
+        !alreadyPassedOn(s, stages.toList(), matches))) {
       final participants =
           await _fetchAll('tournament_participants', tournamentId);
       if (stages.any((s) =>
-          !_alreadyPassedOn(s, stages.toList(), matches) &&
+          !alreadyPassedOn(s, stages.toList(), matches) &&
           swissGroupsWithRoundsLeft(s, matches, participants).isNotEmpty)) {
         return false;
       }
