@@ -28,11 +28,11 @@ class EventOrganizerPolicy {
   }
 
   static const submissionBannerText =
-      'Renginys viešai pasirodys tik po QORT administratoriaus / savininko '
-      'patvirtinimo. Tai apsaugo platformą nuo nekokybiškų ar šiukšlinių turnyrų. '
-      'Mokėjimas už organizavimo paslaugą suderinamas su komanda po paraiškos.';
+      'Sukursite juodraštį, matomą tik jums. Kai paspausite „Publikuoti“, '
+      'renginys iškart taps viešas. '
+      'Mokėjimas už organizavimo paslaugą suderinamas su QORT komanda.';
 
   static String get termsCheckboxLabel =>
       'Suprantu, kad tai mokama paslauga (${feeLabel()}) '
-      'ir renginys bus publikuojamas tik po QORT patvirtinimo.';
+      'ir paspaudus „Publikuoti“ renginys iškart taps viešas.';
 }

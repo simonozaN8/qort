@@ -651,7 +651,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               ),
             ),
             subtitle: const Text(
-              'Sumokama prieš publikavimą',
+              'Apmokėjimą patvirtina QORT administratorius',
               style: TextStyle(color: Colors.white70, fontSize: 12),
             ),
             activeColor: const Color(0xFFEAB308),
@@ -912,7 +912,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               _paymentInfoRow('Paskirtis', purpose, copyable: true, highlighted: true),
               const SizedBox(height: 16),
               const Text(
-                'Po sumokėjimo super admin patvirtins ir turnyras bus publikuotas.',
+                'Apmokėjimą patvirtins administratorius. Turnyrą publikuosite patys juodraščio peržiūroje.',
                 style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
               ),
             ],
@@ -1462,7 +1462,6 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
         partnerCodeUsed = null;
       } else if (_paymentModel == 'partner_code') {
         paymentStatus = EventOrganizerPolicy.paymentConfirmed;
-        approvalStatus = EventOrganizerPolicy.approvalPending;
         partnerCodeUsed = _partnerCodeCtrl.text.trim().toUpperCase();
       }
     }
@@ -1658,9 +1657,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
             );
           } else if (_paymentModel == 'partner_code') {
             await _showSuccessModal(
-              'PATEIKTA PERŽIŪRAI',
-              'Turnyras pateiktas peržiūrai. Super admin patvirtins ir renginys '
-              'bus publikuotas be 49€ mokesčio.',
+              'JUODRAŠTIS SUKURTAS',
+              'Partnerio kodas įskaitytas, 49€ mokesčio nėra. Peržiūrėkite '
+              'juodraštį ir paspauskite „Publikuoti“.',
             );
           } else {
             await _showOrganizerPaymentModal(eventId);
@@ -1671,9 +1670,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               content: Text(
                 _isSuperAdmin
                     ? 'Turnyras publikuotas.'
-                    : _paymentModel == 'partner_code'
-                        ? 'Renginys pateiktas peržiūrai.'
-                        : 'Renginys sukurtas — sumokėk ir publikuok.',
+                    : 'Juodraštis sukurtas — peržiūrėk ir publikuok.',
               ),
               backgroundColor: Colors.green,
               duration: const Duration(seconds: 4),

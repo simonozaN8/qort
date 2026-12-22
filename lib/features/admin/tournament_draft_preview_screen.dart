@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/event_organizer_policy.dart';
 import '../../core/services/event_approval_service.dart';
+import '../../core/services/organizer_permission_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../tournament/event_detail_screen.dart';
 import 'create_tournament_screen.dart';
@@ -68,7 +69,7 @@ class _TournamentDraftPreviewScreenState
       case EventOrganizerPolicy.approvalPending:
         return 'LAUKIA SUPER ADMIN TVIRTINIMO. Tavo turnyras pateiktas peržiūrai.';
       case EventOrganizerPolicy.approvalRejected:
-        return 'TURNYRAS ATMESTAS. Pataisyk ir publikuok iš naujo.';
+        return 'TURNYRAS ATMESTAS. Pataisyk ir pateik peržiūrai iš naujo.';
       case EventOrganizerPolicy.approvalApproved:
         return 'TURNYRAS PATVIRTINTAS — MATOMAS VIEŠAI ✓';
     }
@@ -107,10 +108,12 @@ class _TournamentDraftPreviewScreenState
           'Publikuoti turnyrą?',
           style: TextStyle(color: Colors.white),
         ),
-        content: const Text(
-          'Po publikavimo super admin tikrins ar turnyras atitinka taisykles. '
-          'Patvirtinimas paprastai užtrunka iki 24 val.',
-          style: TextStyle(color: Colors.white70),
+        content: Text(
+          _approvalStatus == EventOrganizerPolicy.approvalRejected
+              ? 'Turnyras buvo atmestas, todėl jį dar kartą peržiūrės '
+                  'administratorius.'
+              : 'Turnyras iškart taps viešai matomas.',
+          style: const TextStyle(color: Colors.white70),
         ),
         actions: [
           TextButton(
@@ -133,19 +136,25 @@ class _TournamentDraftPreviewScreenState
 
     if (confirmed != true) return;
 
-    await Supabase.instance.client.from('events').update({
-      'approval_status': EventOrganizerPolicy.approvalPending,
-      'rejection_reason': null,
-    }).eq('id', widget.eventId);
-
-    await _reload();
-
-    if (mounted) {
+    try {
+      final status =
+          await OrganizerPermissionService.publishEvent(widget.eventId);
+      await _reload();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Turnyras pateiktas tvirtinimui'),
-          backgroundColor: Color(0xFFEAB308),
+        SnackBar(
+          content: Text(
+            status == EventOrganizerPolicy.approvalApproved
+                ? 'Turnyras paskelbtas'
+                : 'Turnyras pateiktas peržiūrai',
+          ),
+          backgroundColor: const Color(0xFFEAB308),
         ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Klaida: $e'), backgroundColor: Colors.red),
       );
     }
   }
@@ -292,8 +301,8 @@ class _TournamentDraftPreviewScreenState
               isPending
                   ? 'LAUKIA TVIRTINIMO'
                   : _approvalStatus == EventOrganizerPolicy.approvalRejected
-                      ? 'PUBLIKUOTI IŠ NAUJO'
-                      : 'PUBLIKUOTI - SIŲSTI TVIRTINTI',
+                      ? 'PATEIKTI IŠ NAUJO'
+                      : 'PUBLIKUOTI',
               style: const TextStyle(
                 fontFamily: 'Anton',
                 fontSize: 13,

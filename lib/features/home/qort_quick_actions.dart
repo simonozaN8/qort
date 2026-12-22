@@ -6,6 +6,7 @@ import '../../core/constants/event_organizer_policy.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../../core/services/organizer_permission_service.dart';
 import '../admin/create_tournament_screen.dart';
 import '../blitz/create_lobby_screen.dart';
 import '../profile/add_external_record_screen.dart';
@@ -149,9 +150,11 @@ class QortQuickActions {
                 title: 'Organizuoti renginį',
                 badge: 'MOKAMA',
                 subtitle:
-                    'Turnyras QORT — ${EventOrganizerPolicy.feeLabel()}, patvirtina administratorius',
+                    'Turnyras QORT — ${EventOrganizerPolicy.feeLabel()}, reikia organizatoriaus teisės',
                 onTap: () async {
                   Navigator.pop(ctx);
+                  if (!await _checkOrganizerPermission(context)) return;
+                  if (!context.mounted) return;
                   final proceed = await _confirmOrganizerService(context, p);
                   if (proceed != true) return;
                   if (!context.mounted) return;
@@ -171,6 +174,23 @@ class QortQuickActions {
         ),
       ),
     );
+  }
+
+  static Future<bool> _checkOrganizerPermission(BuildContext context) async {
+    String message;
+    try {
+      if (await OrganizerPermissionService.canOrganize()) return true;
+      message = 'Turnyrus gali kurti tik organizatoriaus teisę turintys '
+          'vartotojai. Teisę suteikia QORT administratorius.';
+    } catch (e) {
+      message = 'Nepavyko patikrinti organizatoriaus teisės: $e';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: Colors.orange),
+      );
+    }
+    return false;
   }
 
   static Future<bool?> _confirmOrganizerService(
@@ -223,7 +243,7 @@ class QortQuickActions {
             ),
             onPressed: () => Navigator.pop(dCtx, true),
             child: Text(
-              'TĘSTI PARAIŠKĄ',
+              'TĘSTI',
               style: GoogleFonts.bebasNeue(
                 color: Colors.black,
                 letterSpacing: 0.5,

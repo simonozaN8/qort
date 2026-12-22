@@ -27,6 +27,7 @@ import '../teams/my_teams_screen.dart';
 import 'my_tournaments_screen.dart';
 import '../blitz/blitz_history_screen.dart';
 import '../admin/admin_dashboard_screen.dart';
+import '../admin/organizer_permissions_screen.dart';
 import '../admin/partner_codes_screen.dart';
 import '../leaderboard/leaderboard_screen.dart';
 
@@ -926,6 +927,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           child: Column(
             children: [
+              ListTile(
+                leading: const Icon(
+                  LucideIcons.userCheck,
+                  color: Color(0xFFEAB308),
+                ),
+                title: const Text(
+                  'Organizatoriai',
+                  style: TextStyle(
+                    color: QortColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Kas gali kurti turnyrus',
+                  style: TextStyle(
+                    color: QortColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: const Icon(
+                  LucideIcons.chevronRight,
+                  color: QortColors.textSecondary,
+                  size: 18,
+                ),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const OrganizerPermissionsScreen(),
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: QortColors.border, indent: 56),
               ListTile(
                 leading: const Icon(
                   LucideIcons.key,
