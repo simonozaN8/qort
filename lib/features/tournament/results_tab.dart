@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/qort_colors.dart';
 import '../../core/utils/display_names.dart';
+import 'tournament_placement.dart' show placeLabel;
 
 /// Galutiniai turnyro rezultatai: podiumas + lentelė + share.
 class ResultsTab extends StatefulWidget {
@@ -57,7 +58,6 @@ class _ResultsTabState extends State<ResultsTab> {
             'final_place, earned_rp, earned_xp, user_id, team_name',
           )
           .eq('tournament_id', widget.tournamentId)
-          .not('final_place', 'is', null)
           .order('final_place', ascending: true);
 
       final list = <Map<String, dynamic>>[];
@@ -67,7 +67,8 @@ class _ResultsTabState extends State<ResultsTab> {
 
       debugPrint('[results] participants count: ${list.length}');
 
-      if (list.isEmpty) {
+      // Vietos atsiranda užbaigus turnyrą; be vietos lieka nežaidę dalyviai.
+      if (list.every((p) => p['final_place'] == null)) {
         if (mounted) {
           setState(() {
             _results = [];
@@ -145,13 +146,20 @@ class _ResultsTabState extends State<ResultsTab> {
     );
   }
 
-  Map<String, dynamic>? _byPlace(int place) {
-    for (final r in _results) {
-      final p = r['final_place'];
-      final n = p is int ? p : int.tryParse(p?.toString() ?? '');
-      if (n == place) return r;
-    }
-    return null;
+  /// [slot]-asis nuo viršaus (vietos gali būti dalijamos, pvz. 1–2).
+  Map<String, dynamic>? _bySlot(int slot) {
+    if (_results.length < slot) return null;
+    final row = _results[slot - 1];
+    return row['final_place'] == null ? null : row;
+  }
+
+  String _placeText(Map<String, dynamic> row) {
+    final place = (row['final_place'] as num?)?.toInt();
+    if (place == null) return '–';
+    return placeLabel(
+      place,
+      _results.where((r) => r['final_place'] == place).length,
+    );
   }
 
   @override
@@ -316,9 +324,9 @@ class _ResultsTabState extends State<ResultsTab> {
   }
 
   Widget _buildPodium() {
-    final first = _byPlace(1);
-    final second = _byPlace(2);
-    final third = _byPlace(3);
+    final first = _bySlot(1);
+    final second = _bySlot(2);
+    final third = _bySlot(3);
     if (first == null && second == null && third == null) {
       return const SizedBox.shrink();
     }
@@ -363,7 +371,8 @@ class _ResultsTabState extends State<ResultsTab> {
 
     final Color medalColor;
     final IconData medalIcon;
-    switch (place) {
+    // Dalijantis vieta medalis pagal tikrą vietą, ne pagal pakylos laiptelį.
+    switch ((result['final_place'] as num?)?.toInt() ?? place) {
       case 1:
         medalColor = const Color(0xFFFFD700);
         medalIcon = LucideIcons.crown;
@@ -460,7 +469,7 @@ class _ResultsTabState extends State<ResultsTab> {
           ),
           child: Center(
             child: Text(
-              '$place',
+              _placeText(result),
               style: GoogleFonts.bebasNeue(color: medalColor, fontSize: 28),
             ),
           ),
@@ -555,7 +564,7 @@ class _ResultsTabState extends State<ResultsTab> {
                   SizedBox(
                     width: 36,
                     child: Text(
-                      '$place',
+                      _placeText(r),
                       style: GoogleFonts.bebasNeue(
                         color: placeColor,
                         fontSize: isTop3 ? 18 : 14,
@@ -594,7 +603,7 @@ class _ResultsTabState extends State<ResultsTab> {
                   SizedBox(
                     width: 64,
                     child: Text(
-                      '+$rp RP',
+                      r['final_place'] == null ? 'Nežaidė' : '+$rp RP',
                       textAlign: TextAlign.right,
                       style: const TextStyle(
                         color: Color(0xFFEF9F27),

@@ -327,7 +327,13 @@ class _ScheduleTabState extends State<ScheduleTab> {
   @override
   Widget build(BuildContext context) {
     List<dynamic> displayMatches = widget.matches.where((m) {
-      if (m['status'] == 'cancelled') return false;
+      // Užbaigus turnyrą nesužaisti mačai lieka matomi kaip „Neįvyko“.
+      if (m['status'] == 'cancelled' &&
+          (_matchDetailsMap(m['match_details'])?['outcome'] != 'not_played' ||
+              m['player1_id'] == null ||
+              m['player2_id'] == null)) {
+        return false;
+      }
 
       // IŠMANIOJI PAIEŠKA
       if (_searchQuery.isNotEmpty) {
@@ -736,10 +742,10 @@ class _ScheduleTabState extends State<ScheduleTab> {
                           ],
                         )
                       : Text(
-                          "VS",
+                          status == 'cancelled' ? "NEĮVYKO" : "VS",
                           style: GoogleFonts.bebasNeue(
                             color: Colors.grey,
-                            fontSize: 20,
+                            fontSize: status == 'cancelled' ? 16 : 20,
                           ),
                         ),
                 ),
@@ -770,7 +776,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
             ),
           ),
 
-          if (status != 'completed' && !widget.isAdmin)
+          if (status != 'completed' && status != 'cancelled' && !widget.isAdmin)
             Container(
               padding: const EdgeInsets.all(15),
               decoration: const BoxDecoration(
@@ -823,7 +829,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
                   ),
                   Row(
                     children: [
-                      if (status != 'completed')
+                      if (status != 'completed' && status != 'cancelled')
                         IconButton(
                           constraints: const BoxConstraints(),
                           padding: const EdgeInsets.symmetric(horizontal: 12),

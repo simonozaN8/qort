@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/query_limits.dart';
 import '../../core/utils/datetime_utils.dart';
+import 'tournament_placement.dart';
 
 class TournamentEngine {
   static Future<void> generateTournamentMatches(String tournamentId) async {
@@ -481,11 +482,6 @@ class TournamentEngine {
         .select()
         .eq('tournament_id', tournamentId)
         .limit(QueryLimits.tournamentParticipants);
-    Set<String> activeUserIds = {};
-    for (var m in matches) {
-      if (m['player1_id'] != null) activeUserIds.add(m['player1_id']);
-      if (m['player2_id'] != null) activeUserIds.add(m['player2_id']);
-    }
 
     List<Map<String, dynamic>> qualified = [], eliminated = [];
 
@@ -530,133 +526,16 @@ class TournamentEngine {
       return {'qualified': qualified, 'eliminated': eliminated};
     }
 
-    Map<String, Map<String, dynamic>> stats = {};
-    for (var p in participants) {
-      String? uid = p['user_id'];
-      if (uid != null && activeUserIds.contains(uid)) {
-        stats[uid] = {
-          'user_id': uid,
-          'name': p['team_name'] ?? 'Nežinomas',
-          'group': 'A',
-          'manual_rank': p['manual_rank'],
-          'points': 0,
-          'sets_won': 0,
-          'sets_lost': 0,
-          'h2h_points': 0,
-          'h2h_sets_diff': 0,
-        };
-      }
-    }
-
-    for (var m in matches) {
-      String gName = m['group_name'] ?? 'A';
-      String? p1 = m['player1_id'], p2 = m['player2_id'];
-      if (p1 != null && stats.containsKey(p1)) stats[p1]!['group'] = gName;
-      if (p2 != null && stats.containsKey(p2)) stats[p2]!['group'] = gName;
-
-      if (m['status'] == 'completed') {
-        int s1 = int.tryParse(m['score_p1']?.toString() ?? '0') ?? 0;
-        int s2 = int.tryParse(m['score_p2']?.toString() ?? '0') ?? 0;
-        String? winner = m['winner_id'];
-
-        if (p1 != null && stats.containsKey(p1)) {
-          stats[p1]!['sets_won'] += s1;
-          stats[p1]!['sets_lost'] += s2;
-        }
-        if (p2 != null && stats.containsKey(p2)) {
-          stats[p2]!['sets_won'] += s2;
-          stats[p2]!['sets_lost'] += s1;
-        }
-
-        if (winner == p1) {
-          if (p1 != null && stats.containsKey(p1)) {
-            stats[p1]!['points'] += winPts;
-          }
-          if (p2 != null && stats.containsKey(p2)) {
-            stats[p2]!['points'] += lossPts;
-          }
-        } else if (winner == p2) {
-          if (p2 != null && stats.containsKey(p2)) {
-            stats[p2]!['points'] += winPts;
-          }
-          if (p1 != null && stats.containsKey(p1)) {
-            stats[p1]!['points'] += lossPts;
-          }
-        } else {
-          if (allowTies) {
-            if (p1 != null && stats.containsKey(p1)) {
-              stats[p1]!['points'] += tiePts;
-            }
-            if (p2 != null && stats.containsKey(p2)) {
-              stats[p2]!['points'] += tiePts;
-            }
-          }
-        }
-      }
-    }
-
-    Map<String, List<Map<String, dynamic>>> groups = {};
-    for (var p in stats.values) {
-      String gName = p['group'];
-      if (!groups.containsKey(gName)) groups[gName] = [];
-      groups[gName]!.add(p);
-    }
+    final groups = groupStandings(
+      matches: matches,
+      participants: participants,
+      winPts: winPts,
+      tiePts: tiePts,
+      lossPts: lossPts,
+      allowTies: allowTies,
+    );
 
     groups.forEach((key, list) {
-      Map<int, List<Map<String, dynamic>>> pointGroups = {};
-      for (var p in list) {
-        pointGroups.putIfAbsent(p['points'] as int, () => []).add(p);
-      }
-
-      for (var tiedPlayers in pointGroups.values) {
-        if (tiedPlayers.length > 1) {
-          List<String> tiedIds = tiedPlayers
-              .map((p) => p['user_id'].toString())
-              .toList();
-          for (var m in matches) {
-            if (m['status'] == 'completed') {
-              String? p1 = m['player1_id'], p2 = m['player2_id'];
-              if (p1 != null &&
-                  p2 != null &&
-                  tiedIds.contains(p1) &&
-                  tiedIds.contains(p2)) {
-                String? wId = m['winner_id'];
-                int s1 = int.tryParse(m['score_p1']?.toString() ?? '0') ?? 0,
-                    s2 = int.tryParse(m['score_p2']?.toString() ?? '0') ?? 0;
-                stats[p1]!['h2h_sets_diff'] += (s1 - s2);
-                stats[p2]!['h2h_sets_diff'] += (s2 - s1);
-                if (wId == p1) {
-                  stats[p1]!['h2h_points'] += winPts;
-                } else if (wId == p2)
-                  stats[p2]!['h2h_points'] += winPts;
-                else if (allowTies) {
-                  stats[p1]!['h2h_points'] += tiePts;
-                  stats[p2]!['h2h_points'] += tiePts;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      list.sort((a, b) {
-        if (a['manual_rank'] != null || b['manual_rank'] != null) {
-          int mrA = a['manual_rank'] ?? 999, mrB = b['manual_rank'] ?? 999;
-          if (mrA != mrB) return mrA.compareTo(mrB);
-        }
-        int ptA = a['points'] as int, ptB = b['points'] as int;
-        if (ptB != ptA) return ptB.compareTo(ptA);
-        int h2hA = a['h2h_points'] as int, h2hB = b['h2h_points'] as int;
-        if (h2hA != h2hB) return h2hB.compareTo(h2hA);
-        int h2hDiffA = a['h2h_sets_diff'] as int,
-            h2hDiffB = b['h2h_sets_diff'] as int;
-        if (h2hDiffA != h2hDiffB) return h2hDiffB.compareTo(h2hDiffA);
-        int diffA = (a['sets_won'] as int) - (a['sets_lost'] as int),
-            diffB = (b['sets_won'] as int) - (b['sets_lost'] as int);
-        if (diffB != diffA) return diffB.compareTo(diffA);
-        return (b['sets_won'] as int).compareTo(a['sets_won'] as int);
-      });
-
       for (int i = 0; i < list.length; i++) {
         if (i < advancingCount) {
           qualified.add(list[i]);
@@ -821,6 +700,7 @@ class TournamentEngine {
     int? scoreP2,
     String? completionNote,
     String? scoreStr,
+    String? walkoverWinnerId,
     bool adminOverride = false,
   }) async {
     final client = Supabase.instance.client;
@@ -860,9 +740,16 @@ class TournamentEngine {
       };
     }
 
+    // Techninė pergalė (varžovas neatvyko): be rezultato, laimėtojas nurodytas.
+    final isWalkover = walkoverWinnerId != null;
+    if (isWalkover) {
+      scoreP1 = 0;
+      scoreP2 = 0;
+      scoreStr = walkoverScore;
+    }
     final s1 = scoreP1 ?? int.tryParse(match['score_p1'].toString()) ?? 0;
     final s2 = scoreP2 ?? int.tryParse(match['score_p2'].toString()) ?? 0;
-    final winnerId = _winnerFromScores(s1, s2, p1, p2);
+    final winnerId = walkoverWinnerId ?? _winnerFromScores(s1, s2, p1, p2);
 
     // GUARD 3: nugalėtojas
     if (winnerId == null || (winnerId != p1 && winnerId != p2)) {
@@ -906,6 +793,8 @@ class TournamentEngine {
       if (scoreStr != null) {
         details['score_str'] = scoreStr;
       }
+      details.remove('walkover');
+      if (isWalkover) details['walkover'] = true;
       updatePayload['match_details'] = details;
     }
 
@@ -928,12 +817,6 @@ class TournamentEngine {
     }
 
     await moveWinnerToNextRound(match, winnerId);
-
-    final matchForPlaces = Map<String, dynamic>.from(match);
-    if (updatePayload['match_details'] != null) {
-      matchForPlaces['match_details'] = updatePayload['match_details'];
-    }
-    await _applyFinalPlacesFromMatch(client, matchForPlaces, winnerId);
 
     final tournamentComplete = await _isTournamentComplete(
       client,
@@ -1277,134 +1160,6 @@ class TournamentEngine {
     }
   }
 
-  /// Priskiria final_place po finalo / placement mačo.
-  static Future<void> _applyFinalPlacesFromMatch(
-    SupabaseClient client,
-    Map<String, dynamic> match,
-    String winnerId,
-  ) async {
-    final tId = match['tournament_id']?.toString();
-    final stageId = match['stage']?.toString();
-    if (tId == null || stageId == null) return;
-
-    final loserId = match['player1_id']?.toString() == winnerId
-        ? match['player2_id']?.toString()
-        : match['player1_id']?.toString();
-
-    final r = int.tryParse(match['round']?.toString() ?? '') ?? 0;
-    final rawDetails = match['match_details'];
-    final details = rawDetails is Map
-        ? Map<String, dynamic>.from(rawDetails)
-        : <String, dynamic>{};
-
-    int? winnerPlace;
-    int? loserPlace;
-
-    if (details['placement_match'] == true || r == 99 || r == 98 || r == 97) {
-      final place = details['place'] is int
-          ? details['place'] as int
-          : (r == 99
-              ? 3
-              : r == 98
-                  ? 5
-                  : r == 97
-                      ? 7
-                      : int.tryParse(details['place']?.toString() ?? '') ?? 0);
-      if (place > 0) {
-        winnerPlace = place;
-        loserPlace = place + 1;
-      }
-    } else if (r > 0 && r < 50) {
-      final allMatches = await client
-          .from('matches')
-          .select('round')
-          .eq('tournament_id', tId)
-          .eq('stage', stageId);
-      var maxRound = 1;
-      for (final mx in allMatches) {
-        final rnd = int.tryParse(mx['round'].toString()) ?? 1;
-        if (rnd < 50 && rnd > maxRound) maxRound = rnd;
-      }
-      if (r == maxRound) {
-        winnerPlace = 1;
-        loserPlace = 2;
-      }
-    }
-
-    if (winnerPlace == null) return;
-
-    // Paguodos etapas → offset pagal playoff dydį
-    final offset = await _consolationPlaceOffset(client, tId, stageId);
-    final absWinner = winnerPlace + offset;
-    final absLoser = loserPlace != null ? loserPlace + offset : null;
-
-    await client
-        .from('tournament_participants')
-        .update({'final_place': absWinner})
-        .eq('tournament_id', tId)
-        .eq('user_id', winnerId);
-
-    if (loserId != null && loserId.isNotEmpty && absLoser != null) {
-      await client
-          .from('tournament_participants')
-          .update({'final_place': absLoser})
-          .eq('tournament_id', tId)
-          .eq('user_id', loserId);
-    }
-  }
-
-  static Future<int> _consolationPlaceOffset(
-    SupabaseClient client,
-    String tournamentId,
-    String stageId,
-  ) async {
-    final tRes = await client
-        .from('tournaments')
-        .select('stages_config')
-        .eq('id', tournamentId)
-        .maybeSingle();
-    if (tRes == null) return 0;
-
-    final stages = <Map<String, dynamic>>[];
-    final raw = tRes['stages_config'];
-    if (raw is List) {
-      for (final s in raw) {
-        if (s is Map) stages.add(Map<String, dynamic>.from(s));
-      }
-    }
-    Map<String, dynamic>? stage;
-    for (final s in stages) {
-      if (s['id']?.toString() == stageId) {
-        stage = s;
-        break;
-      }
-    }
-    if (stage == null || !_isConsolationStage(stage)) return 0;
-
-    final playoffIds = <String>{};
-    for (final s in stages) {
-      final id = s['id']?.toString();
-      if (id == null) continue;
-      if (_isPlayoffStage(s)) playoffIds.add(id);
-    }
-    if (playoffIds.isEmpty) return 0;
-
-    final matches = await client
-        .from('matches')
-        .select('player1_id, player2_id, stage')
-        .eq('tournament_id', tournamentId)
-        .limit(QueryLimits.tournamentMatches);
-    final players = <String>{};
-    for (final m in matches) {
-      if (!playoffIds.contains(m['stage']?.toString())) continue;
-      final p1 = m['player1_id']?.toString();
-      final p2 = m['player2_id']?.toString();
-      if (p1 != null && p1.isNotEmpty) players.add(p1);
-      if (p2 != null && p2.isNotEmpty) players.add(p2);
-    }
-    return players.isNotEmpty ? players.length : 0;
-  }
-
   static Future<bool> _isTournamentComplete(
     SupabaseClient client,
     String tournamentId,
@@ -1452,314 +1207,99 @@ class TournamentEngine {
   // AUTOMATINIS RP IR XP IŠDALINIMAS BEI TURNYRO UŽDARYMAS
   // =========================================================================
 
-  static bool _isConsolationStage(Map<String, dynamic> stage) {
-    final hay =
-        '${stage['format'] ?? ''} ${stage['name'] ?? ''}'.toLowerCase();
-    return hay.contains('consolation') || hay.contains('paguod');
+  /// Galutinės vietos pagal dabartinius rezultatus (nieko neįrašo).
+  /// Nesužaisti mačai leidžiami — žr. [computePlacements].
+  static Future<TournamentFinishPlan> planFinish(String tournamentId) async {
+    final client = Supabase.instance.client;
+    final tournament = await client
+        .from('tournaments')
+        .select()
+        .eq('id', tournamentId)
+        .single();
+    final participants =
+        await _fetchAll('tournament_participants', tournamentId);
+    final matches = await _fetchAll('matches', tournamentId);
+
+    final raw = tournament['stages_config'];
+    return TournamentFinishPlan(
+      tournament: Map<String, dynamic>.from(tournament),
+      matches: matches,
+      placements: computePlacements(
+        stages: [
+          for (final s in raw is List ? raw : [?raw])
+            if (s is Map) Map<String, dynamic>.from(s),
+        ],
+        participants: participants,
+        matches: matches,
+      ),
+    );
   }
 
-  static bool _isPlayoffStage(Map<String, dynamic> stage) {
-    if (_isConsolationStage(stage)) return false;
-    final hay =
-        '${stage['format'] ?? ''} ${stage['name'] ?? ''}'.toLowerCase();
-    return hay.contains('elimination') ||
-        hay.contains('atkrint') ||
-        hay.contains('playoff') ||
-        hay.contains('final');
-  }
-
-  /// Paguodos vietą perkelia į bendrą turnyro kontekstą.
-  static int getOverallPlace({
-    required int finalPlace,
-    required String? stageId,
-    required List<Map<String, dynamic>> stages,
-    required int totalParticipants,
-    required int playoffSize,
-  }) {
-    if (finalPlace <= 0) return totalParticipants;
-    Map<String, dynamic>? stage;
-    for (final s in stages) {
-      if (s['id']?.toString() == stageId) {
-        stage = s;
-        break;
-      }
-    }
-    if (stage == null || !_isConsolationStage(stage)) return finalPlace;
-    final offset = playoffSize > 0
-        ? playoffSize
-        : (totalParticipants / 2).ceil();
-    return offset + finalPlace;
-  }
-
-  static Future<void> distributePointsAndCloseTournament(
+  /// Visos eilutės puslapiais: grupėje iš 33 žaidėjų jau 528 mačai.
+  static Future<List<Map<String, dynamic>>> _fetchAll(
+    String table,
     String tournamentId,
   ) async {
-    final client = Supabase.instance.client;
-
-    try {
-      final tRes = await client
-          .from('tournaments')
-          .select()
-          .eq('id', tournamentId)
-          .single();
-      if (tRes['status'] == 'finished' || tRes['status'] == 'completed') {
-        throw Exception("Šis turnyras jau yra baigtas ir taškai išdalinti.");
-      }
-
-      final matches = await client
-          .from('matches')
+    const page = 1000;
+    final rows = <Map<String, dynamic>>[];
+    while (true) {
+      final part = await Supabase.instance.client
+          .from(table)
           .select()
           .eq('tournament_id', tournamentId)
-          .limit(QueryLimits.tournamentMatches);
-      final participants = await client
-          .from('tournament_participants')
-          .select()
-          .eq('tournament_id', tournamentId)
-          .limit(QueryLimits.tournamentParticipants);
-
-      if (participants.isEmpty) {
-        throw Exception("Nėra dalyvių, kam dalinti taškus.");
-      }
-
-      final totalParticipants = participants.length;
-      // RP fondą ir sumas skaičiuoja serveris (finalize_tournament_results).
-
-      final stagesRaw = tRes['stages_config'];
-      final stages = <Map<String, dynamic>>[];
-      if (stagesRaw is List) {
-        for (final s in stagesRaw) {
-          if (s is Map) stages.add(Map<String, dynamic>.from(s));
-        }
-      } else if (stagesRaw is Map) {
-        stages.add(Map<String, dynamic>.from(stagesRaw));
-      }
-
-      final consolationIds = <String>{};
-      final playoffIds = <String>{};
-      for (final s in stages) {
-        final id = s['id']?.toString();
-        if (id == null) continue;
-        if (_isConsolationStage(s)) {
-          consolationIds.add(id);
-        } else if (_isPlayoffStage(s)) {
-          playoffIds.add(id);
-        }
-      }
-
-      final playoffPlayers = <String>{};
-      for (final m in matches) {
-        final stageId = m['stage']?.toString();
-        if (stageId == null || !playoffIds.contains(stageId)) continue;
-        final p1 = m['player1_id']?.toString();
-        final p2 = m['player2_id']?.toString();
-        if (p1 != null && p1.isNotEmpty) playoffPlayers.add(p1);
-        if (p2 != null && p2.isNotEmpty) playoffPlayers.add(p2);
-      }
-      final playoffSize = playoffPlayers.isNotEmpty
-          ? playoffPlayers.length
-          : (totalParticipants / 2).ceil();
-
-      Map<String, Map<String, dynamic>> playerStats = {};
-      for (var p in participants) {
-        String uid = p['user_id'] ?? '';
-        if (uid.isNotEmpty) {
-          final existingPlace =
-              int.tryParse(p['final_place']?.toString() ?? '') ?? 0;
-          final locked = existingPlace > 0;
-          playerStats[uid] = {
-            'user_id': uid,
-            'participant_id': p['id'],
-            'matches_won': 0,
-            'matches_played': 0,
-            'highest_round': 0,
-            'exact_place': locked ? existingPlace : 999,
-            'place_locked': locked,
-            'place_stage_id': null,
-            'in_consolation': false,
-          };
-        }
-      }
-
-      int maxRoundPlayoff = 0;
-      Map<String, dynamic>? finalMatch;
-      Map<String, dynamic>? thirdPlaceMatch;
-      int maxConsolRound = 0;
-      Map<String, dynamic>? consolFinal;
-
-      for (var m in matches) {
-        if (m['status'] == 'completed') {
-          String? wId = m['winner_id']?.toString();
-          String? p1 = m['player1_id']?.toString();
-          String? p2 = m['player2_id']?.toString();
-          int r = int.tryParse(m['round'].toString()) ?? 1;
-          final stageId = m['stage']?.toString();
-          final isConsol =
-              stageId != null && consolationIds.contains(stageId);
-
-          if (p1 != null && playerStats.containsKey(p1) && isConsol) {
-            playerStats[p1]!['in_consolation'] = true;
-          }
-          if (p2 != null && playerStats.containsKey(p2) && isConsol) {
-            playerStats[p2]!['in_consolation'] = true;
-          }
-
-          bool isBye =
-              m['match_details'] != null &&
-              m['match_details'] is Map &&
-              m['match_details']['score_str'] == 'BYE';
-
-          if (!isBye) {
-            if (p1 != null && playerStats.containsKey(p1)) {
-              playerStats[p1]!['matches_played'] += 1;
-            }
-            if (p2 != null && playerStats.containsKey(p2)) {
-              playerStats[p2]!['matches_played'] += 1;
-            }
-          }
-
-          if (wId != null && playerStats.containsKey(wId)) {
-            playerStats[wId]!['matches_won'] += 1;
-          }
-
-          if (isConsol) {
-            if (r < 50 && r > maxConsolRound) {
-              maxConsolRound = r;
-              consolFinal = m;
-            }
-          } else {
-            if (r < 50 && r > maxRoundPlayoff) {
-              maxRoundPlayoff = r;
-              finalMatch = m;
-            }
-            if (r == 99) thirdPlaceMatch = m;
-
-            if (r < 50) {
-              if (p1 != null &&
-                  playerStats.containsKey(p1) &&
-                  r > playerStats[p1]!['highest_round']) {
-                playerStats[p1]!['highest_round'] = r;
-              }
-              if (p2 != null &&
-                  playerStats.containsKey(p2) &&
-                  r > playerStats[p2]!['highest_round']) {
-                playerStats[p2]!['highest_round'] = r;
-              }
-            }
-          }
-        }
-      }
-
-      void setPlace(String? uid, int place, String? stageId) {
-        if (uid == null || !playerStats.containsKey(uid)) return;
-        if (playerStats[uid]!['place_locked'] == true) return;
-        final current = playerStats[uid]!['exact_place'] as int;
-        if (place < current) {
-          playerStats[uid]!['exact_place'] = place;
-          playerStats[uid]!['place_stage_id'] = stageId;
-        }
-      }
-
-      if (finalMatch != null &&
-          finalMatch['status'] == 'completed' &&
-          finalMatch['winner_id'] != null) {
-        String wId = finalMatch['winner_id'].toString();
-        String? lId = finalMatch['player1_id']?.toString() == wId
-            ? finalMatch['player2_id']?.toString()
-            : finalMatch['player1_id']?.toString();
-        final stageId = finalMatch['stage']?.toString();
-        setPlace(wId, 1, stageId);
-        setPlace(lId, 2, stageId);
-      }
-
-      if (thirdPlaceMatch != null &&
-          thirdPlaceMatch['status'] == 'completed' &&
-          thirdPlaceMatch['winner_id'] != null) {
-        String wId = thirdPlaceMatch['winner_id'].toString();
-        String? lId = thirdPlaceMatch['player1_id']?.toString() == wId
-            ? thirdPlaceMatch['player2_id']?.toString()
-            : thirdPlaceMatch['player1_id']?.toString();
-        final stageId = thirdPlaceMatch['stage']?.toString();
-        setPlace(wId, 3, stageId);
-        setPlace(lId, 4, stageId);
-      }
-
-      // Paguodos finalas → vietos 1/2 paguodoje (vėliau + playoffSize)
-      if (consolFinal != null &&
-          consolFinal['winner_id'] != null) {
-        String wId = consolFinal['winner_id'].toString();
-        String? lId = consolFinal['player1_id']?.toString() == wId
-            ? consolFinal['player2_id']?.toString()
-            : consolFinal['player1_id']?.toString();
-        final stageId = consolFinal['stage']?.toString();
-        if (playerStats[wId]?['exact_place'] == 999) {
-          setPlace(wId, 1, stageId);
-          playerStats[wId]!['in_consolation'] = true;
-        }
-        if (lId != null && playerStats[lId]?['exact_place'] == 999) {
-          setPlace(lId, 2, stageId);
-          playerStats[lId]!['in_consolation'] = true;
-        }
-      }
-
-      final results = <Map<String, dynamic>>[];
-      for (String uid in playerStats.keys) {
-        int place = playerStats[uid]!['exact_place'] as int;
-        int highestRound = playerStats[uid]!['highest_round'] as int;
-        int matchesWon = playerStats[uid]!['matches_won'] as int;
-        int matchesPlayed = playerStats[uid]!['matches_played'] as int;
-        final inConsolation = playerStats[uid]!['in_consolation'] == true;
-        final placeStageId =
-            playerStats[uid]!['place_stage_id']?.toString();
-
-        // Apytikslė vieta pagal pasiektą raundą (jei nėra exact)
-        if (place >= 999) {
-          if (highestRound > 0 && maxRoundPlayoff > 0) {
-            final roundsFromFinal = maxRoundPlayoff - highestRound;
-            place = (1 << (roundsFromFinal + 1)) + 1;
-            if (place > totalParticipants) place = totalParticipants;
-          } else if (inConsolation) {
-            place = 1; // vėliau offset
-          } else {
-            place = totalParticipants;
-          }
-        }
-
-        final overallPlace = playerStats[uid]!['place_locked'] == true
-            ? place
-            : getOverallPlace(
-                finalPlace: place,
-                stageId: placeStageId ??
-                    (inConsolation && consolationIds.isNotEmpty
-                        ? consolationIds.first
-                        : null),
-                stages: stages,
-                totalParticipants: totalParticipants,
-                playoffSize: playoffSize,
-              );
-
-        final earnedXp = (matchesWon * 25) +
-            ((matchesPlayed - matchesWon).clamp(0, matchesPlayed) * 10);
-
-        results.add({
-          'participant_id': playerStats[uid]!['participant_id'],
-          'final_place': overallPlace,
-          'earned_xp': earnedXp,
-        });
-      }
-
-      // Vietas įrašo, RP paskaičiuoja ir paskiria, turnyrą uždaro serveris.
-      final res = await client.rpc('finalize_tournament_results', params: {
-        'p_tournament_id': tournamentId,
-        'p_results': results,
-      });
-      if (res is Map && res['success'] != true) {
-        throw Exception(
-          'Nepavyko užbaigti turnyro: ${res['error'] ?? 'nežinoma klaida'}',
-        );
-      }
-    } catch (e) {
-      debugPrint("Klaida uždarant turnyrą: $e");
-      rethrow;
+          .order('id')
+          .range(rows.length, rows.length + page - 1);
+      rows.addAll(part);
+      if (part.length < page) return rows;
     }
+  }
+
+  /// Įrašo vietas ir uždaro turnyrą. RP skaičiuoja ir paskiria serveris,
+  /// jis taip pat pažymi nesužaistus mačus „neįvyko“.
+  static Future<void> distributePointsAndCloseTournament(
+    String tournamentId, {
+    List<TournamentPlacement>? placements,
+  }) async {
+    final list = placements ?? (await planFinish(tournamentId)).placements;
+    final res = await Supabase.instance.client
+        .rpc('finalize_tournament_results', params: {
+      'p_tournament_id': tournamentId,
+      'p_results': [
+        for (final p in list)
+          if (p.place != null)
+            {
+              'participant_id': p.participantId,
+              'final_place': p.place,
+              'group': p.group,
+              'earned_xp': p.earnedXp,
+            },
+      ],
+    });
+    _throwUnlessSuccess(res);
+  }
+
+  /// Atšaukia turnyrą: niekas negauna vietų ir RP, dalyviai gauna pranešimą.
+  static Future<void> cancelTournament(
+    String tournamentId, {
+    String? reason,
+  }) async {
+    final res = await Supabase.instance.client.rpc(
+      'cancel_tournament',
+      params: {'p_tournament_id': tournamentId, 'p_reason': reason},
+    );
+    _throwUnlessSuccess(res);
+  }
+
+  static void _throwUnlessSuccess(dynamic res) {
+    if (res is Map && res['success'] == true) return;
+    final error = res is Map ? res['error'] : null;
+    throw Exception(switch (error) {
+      'already_finished' => 'turnyras jau užbaigtas, taškai išdalinti',
+      'cancelled' => 'turnyras jau atšauktas',
+      'no_participants' => 'turnyre nėra dalyvių',
+      'nothing_played' =>
+        'nesužaistas nė vienas mačas — tokį turnyrą galima tik atšaukti',
+      _ => error ?? 'nežinoma klaida',
+    });
   }
 }

@@ -26,6 +26,7 @@ import 'package:intl/intl.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
+import 'tournament_finish_screen.dart';
 import 'tournament_composer_share_sheet.dart';
 import 'tournament_composer_preview.dart';
 import '../../core/widgets/tournament_cover_color_filters.dart';
@@ -874,10 +875,12 @@ class _AdminTournamentControlScreenState
       try {
         final tData = await client
             .from('tournaments')
-            .select('stages_config, venue_type')
+            .select('stages_config, venue_type, status, finished_at')
             .eq('id', tId)
             .maybeSingle();
         if (tData != null) {
+          widget.tournament['status'] = tData['status'];
+          widget.tournament['finished_at'] = tData['finished_at'];
           if (tData['venue_type'] != null &&
               tData['venue_type'].toString().isNotEmpty) {
             String vt = tData['venue_type'];
@@ -1058,77 +1061,44 @@ class _AdminTournamentControlScreenState
     }
   }
 
-  Future<void> _finishTournamentWithAwards() async {
-    if (!_isSuperAdmin) {
-      _showError('Tik super admin.');
-      return;
-    }
-
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text(
-          'Baigti turnyrą?',
-          style: TextStyle(color: Colors.white),
+  /// Užbaigimas arba atšaukimas: santrauka, vietos, techninės pergalės.
+  Future<void> _openFinishScreen() async {
+    final tournamentId = widget.tournament['id'].toString();
+    final status = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TournamentFinishScreen(
+          tournamentId: tournamentId,
+          tournamentName: widget.tournament['name']?.toString() ?? 'Turnyras',
         ),
-        content: const Text(
-          'Bus paskirstyti RP/XP, final_place ir medaliai. Atšaukti nebus galima.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Atšaukti'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              'Baigti',
-              style: TextStyle(color: Colors.orange),
-            ),
-          ),
-        ],
       ),
     );
+    if (!mounted) return;
+    if (status == 'finished') {
+      _showSuccess('Turnyras užbaigtas, vietos ir RP išdalinti.');
+      if (_isSuperAdmin) unawaited(_checkTopAchievements(tournamentId));
+    } else if (status == 'cancelled') {
+      _showSuccess('Turnyras atšauktas, dalyviams išsiųstas pranešimas.');
+    }
+    // Ir nieko nepatvirtinus galėjo būti įskaityta techninė pergalė.
+    _loadData();
+  }
 
-    if (confirm != true) return;
-
-    setState(() => _isLoading = true);
-    final tournamentId = widget.tournament['id'].toString();
-
+  Future<void> _checkTopAchievements(String tournamentId) async {
     try {
-      // Pilnas RP/XP + final_place (medal trigger ant final_place)
-      await TournamentEngine.distributePointsAndCloseTournament(tournamentId);
-
-      // Achievement unlock top 1–3 (fone — neblokuoja UI)
-      unawaited(() async {
-        try {
-          final tops = await Supabase.instance.client
-              .from('tournament_participants')
-              .select('user_id, final_place')
-              .eq('tournament_id', tournamentId)
-              .lte('final_place', 3);
-          for (final raw in (tops as List)) {
-            final uid = raw['user_id']?.toString();
-            if (uid == null) continue;
-            unawaited(
-              Supabase.instance.client.rpc(
-                'check_user_achievements',
-                params: {'p_user_id': uid},
-              ),
-            );
-          }
-        } catch (e) {
-          debugPrint('achievement check after finish: $e');
-        }
-      }());
-
-      _showSuccess('Turnyras baigtas. RP/XP ir medaliai paskirstyti.');
-      _loadData();
+      final tops = await Supabase.instance.client
+          .from('tournament_participants')
+          .select('user_id')
+          .eq('tournament_id', tournamentId)
+          .lte('final_place', 3);
+      for (final row in tops) {
+        await Supabase.instance.client.rpc(
+          'check_user_achievements',
+          params: {'p_user_id': row['user_id']},
+        );
+      }
     } catch (e) {
-      _showError('Nepavyko baigti: $e');
-      setState(() => _isLoading = false);
+      debugPrint('achievement check after finish: $e');
     }
   }
 
@@ -1200,7 +1170,7 @@ class _AdminTournamentControlScreenState
               const SizedBox(width: 8),
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: _isLoading ? null : _finishTournamentWithAwards,
+                  onPressed: _isLoading ? null : _openFinishScreen,
                   icon: const Icon(LucideIcons.flag, size: 16),
                   label: const Text('Baigti'),
                   style: ElevatedButton.styleFrom(
@@ -1305,65 +1275,6 @@ class _AdminTournamentControlScreenState
       _showError("Klaida valant turnyrą: $e");
     }
     _loadData();
-  }
-
-  // NAUJA FUNKCIJA TAŠKŲ DALINIMUI IR UŽDARYMUI
-  Future<void> _closeTournamentAndDistributePoints() async {
-    bool? confirm = await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: Row(
-          children: [
-            const Icon(LucideIcons.award, color: Colors.redAccent),
-            const SizedBox(width: 10),
-            Text(
-              "BAIGTI TURNYRĄ?",
-              style: GoogleFonts.bebasNeue(color: QortColors.textPrimary, fontSize: 24),
-            ),
-          ],
-        ),
-        content: const Text(
-          "Ar tikrai norite baigti šį turnyrą/divizioną ir išdalinti RP/XP taškus dalyviams? Šio veiksmo atšaukti nebus galima, o turnyras bus užrakintas.",
-          style: TextStyle(color: QortColors.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text("Atšaukti", style: TextStyle(color: QortColors.textSecondary)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              "TAIP, BAIGTI IR IŠDALINTI",
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
-
-    setState(() => _isLoading = true);
-    try {
-      await TournamentEngine.distributePointsAndCloseTournament(
-        widget.tournament['id'].toString(),
-      );
-      _showSuccess(
-        "Turnyras sėkmingai baigtas! Taškai ir reitingai išdalinti.",
-      );
-      setState(() {
-        widget.tournament['status'] = 'finished';
-      });
-      _loadData();
-    } catch (e) {
-      _showError("Klaida uždarant turnyrą: $e");
-    }
   }
 
   void _openBulkScheduler(
@@ -3970,6 +3881,15 @@ class _AdminTournamentControlScreenState
           _showBroadcastDialog,
         ),
         const SizedBox(height: 15),
+        if (!_isClosed) ...[
+          _btn(
+            "UŽBAIGTI ARBA ATŠAUKTI TURNYRĄ",
+            LucideIcons.flag,
+            Colors.redAccent,
+            _openFinishScreen,
+          ),
+          const SizedBox(height: 15),
+        ],
 
         Container(
           padding: const EdgeInsets.all(20),
@@ -4089,6 +4009,13 @@ class _AdminTournamentControlScreenState
     );
   }
 
+  bool get _isCancelled => widget.tournament['status'] == 'cancelled';
+
+  /// Vien status 'finished' nepakanka: jį pasibaigus datai nustato serveris,
+  /// o vietos ir RP tada dar neišdalinti.
+  bool get _isClosed =>
+      _isCancelled || widget.tournament['finished_at'] != null;
+
   Widget _buildDivisionView(String division) {
     final p = context.qortPalette;
     List<dynamic> divParticipants = _participants
@@ -4105,8 +4032,7 @@ class _AdminTournamentControlScreenState
         .toList();
 
     bool hasMatches = divMatches.isNotEmpty;
-    final tStatus = widget.tournament['status']?.toString();
-    bool isCompleted = tStatus == 'finished' || tStatus == 'completed';
+    final isCompleted = _isClosed;
 
     final validRoutingIds = _validRoutingIdsForDivision(division);
     final stageWarnings = _stageWarningsForDivision(division);
@@ -4997,10 +4923,10 @@ class _AdminTournamentControlScreenState
             Padding(
               padding: const EdgeInsets.only(top: 15),
               child: _btn(
-                "🏆 BAIGTI TURNYRĄ IR IŠDALINTI TAŠKUS",
+                "🏆 UŽBAIGTI ARBA ATŠAUKTI TURNYRĄ",
                 LucideIcons.award,
                 Colors.redAccent,
-                _closeTournamentAndDistributePoints,
+                _openFinishScreen,
               ),
             ),
 
@@ -5024,16 +4950,20 @@ class _AdminTournamentControlScreenState
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      "TURNYRAS BAIGTAS IR UŽRAKINTAS",
+                      _isCancelled
+                          ? "TURNYRAS ATŠAUKTAS"
+                          : "TURNYRAS BAIGTAS IR UŽRAKINTAS",
                       style: GoogleFonts.bebasNeue(
                         color: Colors.green,
                         fontSize: 24,
                         letterSpacing: 1,
                       ),
                     ),
-                    const Text(
-                      "RP ir XP taškai sėkmingai išdalinti žaidėjams.",
-                      style: TextStyle(color: QortColors.textSecondary, fontSize: 12),
+                    Text(
+                      _isCancelled
+                          ? "Vietos ir RP neskirstomi."
+                          : "RP ir XP taškai sėkmingai išdalinti žaidėjams.",
+                      style: const TextStyle(color: QortColors.textSecondary, fontSize: 12),
                     ),
                   ],
                 ),
