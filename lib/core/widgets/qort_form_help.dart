@@ -108,7 +108,7 @@ class QortFormHelpTexts {
   static const stageEndDate =
       'Etapo pabaigos data. Naudinga riboti registraciją ar grupių etapą kalendoriuje.';
   static const stageGroupCount =
-      'Į kiek grupių padalinti dalyvius. Sistema paskirstys balansuotai pagal reitingą.';
+      'Į kiek grupių padalinti dalyvius. Paskirstoma atsitiktinai ir po lygiai. Jei dalyvių per mažai, grupių bus mažiau, kad niekas neliktų vienas.';
   static const stageSwissRounds =
       'Automatiškai — tiek ratų, kad liktų vienas be pralaimėjimų (16 dalyvių — 4). Tie patys varžovai nesikartoja.';
   static const stageAdvancing =

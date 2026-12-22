@@ -1254,9 +1254,96 @@ class _AdminTournamentControlScreenState
     }
   }
 
+  String _groupSizeHint(int players, int configured) {
+    if (players < 2) return 'Gausis ~0 žaid./gr.';
+    final groups = TournamentEngine.groupCountFor(players, configured);
+    final size = (players / groups).toStringAsFixed(1);
+    return groups < configured
+        ? 'Bus tik $groups gr. po ~$size žaid.'
+        : 'Gausis ~$size žaid./gr.';
+  }
+
+  /// Dalyviams be diviziono leidžia jį parinkti. Grąžina parinktus divizionus
+  /// pagal dalyvio id arba null, jei organizatorius persigalvojo.
+  Future<Map<String, String>?> _askMissingDivisions() {
+    final missing = TournamentEngine.withoutDivision(
+      List<Map<String, dynamic>>.from(_participants),
+      stages: _stages,
+      divisions: _tournamentDivisions,
+    );
+    if (missing.isEmpty) return Future.value(const {});
+    final chosen = <String, String>{};
+    return showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: const Text(
+            'Dalyviai be diviziono',
+            style: TextStyle(color: QortColors.textPrimary, fontSize: 18),
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Text(
+                  'Parinkite divizioną. Kam jo neparinksite, tas mačų negaus.',
+                  style: TextStyle(color: QortColors.textSecondary),
+                ),
+                for (final p in missing) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    p['team_name']?.toString() ?? 'Žaidėjas',
+                    style: const TextStyle(color: QortColors.textPrimary),
+                  ),
+                  const SizedBox(height: 6),
+                  _buildDropdown(
+                    'Divizionas',
+                    chosen[p['id'].toString()] ?? 'Neparinktas',
+                    ['Neparinktas', ..._tournamentDivisions],
+                    (v) => setDialogState(() {
+                      v == null || v == 'Neparinktas'
+                          ? chosen.remove(p['id'].toString())
+                          : chosen[p['id'].toString()] = v;
+                    }),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Atšaukti'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, chosen),
+              child: Text(
+                chosen.length == missing.length
+                    ? 'Generuoti mačus'
+                    : 'Generuoti be neparinktų',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _generateGroups() async {
+    final divisions = await _askMissingDivisions();
+    if (divisions == null || !mounted) return;
     setState(() => _isLoading = true);
     try {
+      for (final MapEntry(key: id, value: division) in divisions.entries) {
+        final saved = await Supabase.instance.client
+            .from('tournament_participants')
+            .update({'division': division})
+            .eq('id', id)
+            .select('id');
+        if (saved.isEmpty) throw Exception('nepavyko įrašyti diviziono');
+      }
       await _saveSettings();
       await TournamentEngine.generateTournamentMatches(
         widget.tournament['id'].toString(),
@@ -4623,7 +4710,10 @@ class _AdminTournamentControlScreenState
                           label: "Į kiek grupių dalinsime?",
                           help: QortFormHelpTexts.stageGroupCount,
                           trailing: Text(
-                            "Gausis ~${divParticipants.isNotEmpty ? (divParticipants.length / (stage['group_count'] ?? 2)).toStringAsFixed(1) : 0} žaid./gr.",
+                            _groupSizeHint(
+                              divParticipants.length,
+                              int.tryParse('${stage['group_count']}') ?? 2,
+                            ),
                             style: const TextStyle(
                               color: Colors.blue,
                               fontSize: 12,

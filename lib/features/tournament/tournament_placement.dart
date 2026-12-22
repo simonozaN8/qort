@@ -173,11 +173,18 @@ List<TournamentPlacement> computePlacements({
             .toList()
         : participants;
 
+    // Nė karto nežaidęs vietos negauna, nebent visas turnyras — piramidė be
+    // mačų: tada lieka jos eilė.
+    final ladderOnly = divStages.isNotEmpty &&
+        divStages.every(_isLadder) &&
+        !divParticipants.any((p) => played.containsKey(_id(p['user_id'])));
+
     final placeOf = <String, int>{};
     var next = 1;
-    void place(Iterable<String> ids) {
+    void place(Iterable<String> ids, {bool unplayed = false}) {
       final fresh = ids
-          .where((id) => played.containsKey(id) && !placeOf.containsKey(id))
+          .where((id) =>
+              (unplayed || played.containsKey(id)) && !placeOf.containsKey(id))
           .toSet();
       for (final id in fresh) {
         placeOf[id] = next;
@@ -186,7 +193,7 @@ List<TournamentPlacement> computePlacements({
     }
 
     for (final bucket in _rankAll(divStages, divParticipants, matches)) {
-      place(bucket);
+      place(bucket, unplayed: ladderOnly);
     }
     place([for (final p in divParticipants) ?_id(p['user_id'])]);
 
@@ -265,6 +272,11 @@ Iterable<List<String>> _rankAll(
   }
 }
 
+bool _isLadder(_Row stage) {
+  final format = stage['format']?.toString() ?? '';
+  return format.contains('Ladder') || format.contains('Piramidė');
+}
+
 bool _isConsolation(_Row stage) {
   final hay = '${stage['format'] ?? ''} ${stage['name'] ?? ''}'.toLowerCase();
   return hay.contains('consolation') || hay.contains('paguod');
@@ -276,7 +288,7 @@ List<List<String>> _stageStandings(
   List<_Row> matches,
 ) {
   final format = stage['format']?.toString() ?? 'Round Robin (Grupės)';
-  if (format.contains('Ladder') || format.contains('Piramidė')) {
+  if (_isLadder(stage)) {
     return _ladderStandings(participants);
   }
   final own = matches

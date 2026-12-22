@@ -231,6 +231,8 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
       if (plan.unconfirmed.isNotEmpty)
         'Iš jų su nepatvirtintu ar ginčijamu rezultatu: '
             '${plan.unconfirmed.length} — jie nebus įskaityti.',
+      if (total == plan.unplayed.length && absent < plan.placements.length)
+        'Nesužaista nė vieno mačo — vietos siūlomos pagal eilę piramidėje.',
       if (absent > 0)
         'Dalyvių, nežaidusių nė karto: $absent iš ${plan.placements.length} — '
             'liks be vietos ir RP.',

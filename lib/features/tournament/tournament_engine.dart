@@ -61,6 +61,8 @@ class TournamentEngine {
         }
       }
 
+      final oneDivision = hasOneDivision(stages, tRes['divisions']);
+
       // Generuojame TIK pradinius etapus
       for (var stage in stages) {
         String stageId =
@@ -74,7 +76,8 @@ class TournamentEngine {
         // Atrenkame TIK to konkretaus diviziono dalyvius
         List<dynamic> stageParticipants = allParticipants.where((p) {
           if (division == 'Visi') return true;
-          return p['division'] == division;
+          return p['division'] == division ||
+              (oneDivision && !_hasDivision(p));
         }).toList();
 
         if (stageParticipants.length < 2) continue;
@@ -100,6 +103,33 @@ class TournamentEngine {
     }
   }
 
+  static bool _hasDivision(dynamic p) =>
+      (p['division']?.toString() ?? '').isNotEmpty;
+
+  /// Kai divizionas vienas, jam priklauso ir dalyviai be nurodyto diviziono.
+  static bool hasOneDivision(List stages, dynamic divisions) =>
+      (divisions is! List || divisions.length < 2) &&
+      {for (final s in stages) s['division'] ?? 'Visi'}.length < 2;
+
+  /// Dalyviai, kurie mačų negautų, nes jų divizionas nenurodytas arba tokio
+  /// turnyre nėra.
+  static List<Map<String, dynamic>> withoutDivision(
+    List<Map<String, dynamic>> participants, {
+    required List stages,
+    required List<String> divisions,
+  }) {
+    if (stages.any((s) => (s['division'] ?? 'Visi') == 'Visi')) return const [];
+    final one = hasOneDivision(stages, divisions);
+    return [
+      for (final p in participants)
+        if (_hasDivision(p) ? !divisions.contains(p['division']) : !one) p,
+    ];
+  }
+
+  /// Kiek grupių sudaroma: kiekvienoje turi būti bent du žaidėjai.
+  static int groupCountFor(int players, int configured) =>
+      configured.clamp(1, players < 4 ? 1 : players ~/ 2);
+
   /// Sudaro etapo mačus pagal jo formatą.
   static Future<void> _drawStage(
     SupabaseClient client,
@@ -117,7 +147,10 @@ class TournamentEngine {
         tournamentId,
         id,
         participants,
-        int.tryParse('${stage['group_count']}') ?? 2,
+        groupCountFor(
+          participants.length,
+          int.tryParse('${stage['group_count']}') ?? 2,
+        ),
         swiss: isSwissFormat(format),
       );
     }

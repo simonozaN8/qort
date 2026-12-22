@@ -192,6 +192,34 @@ void main() {
     expect(places(r), {'b': '1', 'c': '2', 'a': '3'});
   });
 
+  test('piramidė be mačų: vietos pagal eilę, kol nieko nesužaista', () {
+    final list = people('abc');
+    for (final (i, p) in list.indexed) {
+      p['ladder_position'] = 3 - i;
+    }
+    TournamentPlacement of(List<TournamentPlacement> r, String id) =>
+        r.firstWhere((p) => p.userId == id);
+    final ladder = stage('l', 'Ladder (Piramidė)');
+
+    final none =
+        computePlacements(stages: [ladder], participants: list, matches: []);
+    expect(places(none), {'c': '1', 'b': '2', 'a': '3'});
+
+    final some = computePlacements(
+      stages: [ladder],
+      participants: list,
+      matches: [win('ladder', 0, 'ba')],
+    );
+    expect(of(some, 'c').place, isNull);
+
+    final other = computePlacements(
+      stages: [stage('g', groups)],
+      participants: list,
+      matches: [],
+    );
+    expect(other.every((p) => p.place == null), isTrue);
+  });
+
   test('divizionai skirstomi atskirai', () {
     final r = computePlacements(
       stages: [
