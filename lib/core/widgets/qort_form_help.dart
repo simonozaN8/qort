@@ -102,7 +102,9 @@ class QortFormHelpTexts {
   static const stageFormat =
       'Etapo logika: grupės (Round Robin), Šveicarijos, atkrintamosios, kvalifikacija ar paguodos etapas.';
   static const stageScheduling =
-      'Kas planuoja mačų laikus: tik žaidėjai, tik organizatorius ar mišrus režimas nuo atkrintamųjų.';
+      'Tik žaidėjai: patys tariasi ir įveda rezultatą. Mišrus: rezultatą gali '
+      'įvesti ir dalyviai, ir organizatorius, tinka savaitgalio turnyrui keliose '
+      'aikštelėse. Organizatorius: laikus skiria ir rezultatus įveda tik jis.';
   static const stageStartDate =
       'Etapo pradžios data tęstiniams turnyrams. Tuščia — etapas be fiksuoto termino.';
   static const stageEndDate =

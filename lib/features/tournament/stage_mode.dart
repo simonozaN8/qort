@@ -1,0 +1,54 @@
+import 'tournament_engine.dart';
+
+/// Kas etape veda rezultatus ir derina laikus. Organizatorius rezultatą gali
+/// įvesti ar pataisyti visada.
+enum StageMode {
+  players('Tik Žaidėjai (Patys tariasi)'),
+
+  /// Savaitgalio turnyrams su daug aikštelių: rezultatą įveda, kas pirmas
+  /// spėja — dalyviai arba organizatorius.
+  mixed('Mišrus (Dalyviai ir organizatorius)'),
+  organizer('Organizatorius (Veda viską)');
+
+  const StageMode(this.label);
+
+  /// Taip režimas įrašomas `stages_config.scheduling_type`.
+  final String label;
+
+  static StageMode of(Map? stage) {
+    final type = stage?['scheduling_type']?.toString() ?? '';
+    // Ankstesnis pavadinimas — „Mišrus (Org. nuo Atkrintamųjų)“.
+    if (type.startsWith('Mišrus')) return mixed;
+    if (type.startsWith('Organizatorius')) return organizer;
+    return players;
+  }
+
+  static StageMode ofMatch(Map match, List<dynamic> stages) {
+    final own = stages.whereType<Map>().where((s) =>
+        s['id'] == match['stage'] ||
+        // Piramidės iššūkiai etapo id neturi.
+        (match['stage'] == 'ladder' &&
+            TournamentEngine.isLadderFormat(s['format']?.toString())));
+    return of(own.firstOrNull);
+  }
+
+  /// Ar žaidėjas gali įvesti savo mačo rezultatą. Mišriame etape nelaukiama,
+  /// kol organizatorius mačą aktyvuos.
+  bool playerCanEnter(Map match) => switch (this) {
+        organizer => false,
+        players => match['status'] == 'active',
+        mixed => match['status'] == 'active' ||
+            (match['status'] == 'pending' && match['stage'] != 'ladder'),
+      };
+}
+
+/// Būsenos, kuriose žaidėjas gali pateikti rezultatą. Kitu atveju jį jau
+/// įvedė varžovas arba organizatorius.
+const resultOpenStatuses = [
+  'pending',
+  'scheduled',
+  'active',
+  'ready',
+  'ongoing',
+  'in_progress',
+];

@@ -23,6 +23,7 @@ import '../../core/utils/datetime_utils.dart';
 import '../../core/utils/tournament_stage_order.dart';
 import '../../core/widgets/pricing_tier_display.dart' show formatPricingTierDate;
 import 'package:intl/intl.dart';
+import '../tournament/stage_mode.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
@@ -100,9 +101,7 @@ class _AdminTournamentControlScreenState
   final TextEditingController _organizerPhoneCtrl = TextEditingController();
 
   final List<String> _schedulingOptions = [
-    "Tik Žaidėjai (Patys tariasi)",
-    "Mišrus (Org. nuo Atkrintamųjų)",
-    "Organizatorius (Veda viską)",
+    for (final mode in StageMode.values) mode.label,
   ];
 
   final List<String> _allFormats = [
@@ -215,7 +214,7 @@ class _AdminTournamentControlScreenState
       'points_for_win': 3,
       'points_for_tie': 1,
       'points_for_loss': 0,
-      'scheduling_type': 'Tik Žaidėjai (Patys tariasi)',
+      'scheduling_type': StageMode.players.label,
       'playoff_places': 'Tik nugalėtoją',
       'start_date': null,
       'end_date': null,
@@ -4764,12 +4763,11 @@ class _AdminTournamentControlScreenState
                       ],
                       const SizedBox(height: 12),
                       _buildStageField(
-                        label: "Tvarkaraščio Valdymas šiam etapui",
+                        label: "Kas veda rezultatus ir laikus šiame etape",
                         help: QortFormHelpTexts.stageScheduling,
                         child: _buildDropdown(
                           "Valdymas",
-                          stage['scheduling_type'] ??
-                              "Tik Žaidėjai (Patys tariasi)",
+                          StageMode.of(stage).label,
                           _schedulingOptions,
                           (v) => setState(
                             () => _stages[realIdx]['scheduling_type'] = v!,

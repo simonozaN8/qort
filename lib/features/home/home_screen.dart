@@ -19,6 +19,7 @@ import 'home_discover_section.dart';
 import 'home_live_widgets.dart';
 import 'home_proposal_dialog.dart';
 import '../profile/user_model.dart';
+import '../tournament/stage_mode.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 
@@ -207,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ? null
           : ((totalS1 > totalS2) ? match['player1_id'] : match['player2_id']);
 
-      await Supabase.instance.client
+      final saved = await Supabase.instance.client
           .from('matches')
           .update({
             'status': 'played_waiting',
@@ -221,7 +222,14 @@ class _HomeScreenState extends State<HomeScreen> {
               'score_entered_at': DateTimeUtils.toIsoUtc(DateTime.now()),
             },
           })
-          .eq('id', match['id']);
+          .eq('id', match['id'])
+          .inFilter('status', resultOpenStatuses)
+          .select('id');
+      if (saved.isEmpty) {
+        _showError('Šio mačo rezultatas jau įvestas.');
+        _loadDashboardData();
+        return;
+      }
 
       _showSuccess(
         "Rezultatas pateiktas! Varžovas turi ${MatchConstants.confirmationTimeoutLabelFor(match)} jį patvirtinti.",
@@ -930,12 +938,22 @@ class _HomeScreenState extends State<HomeScreen> {
         match['match_details']['entered_by'] == _currentUserId;
 
     bool canEnterScore = false;
-    if (matchDate != null && match['status'] != 'played_waiting') {
-      if (DateTime.now().isAfter(
-        matchDate.add(MatchConstants.matchActivationGracePeriod),
-      )) {
-        canEnterScore = true;
-      }
+    final hasOpponent = match['tournament_id'] == null ||
+        (match['player1_id'] != null && match['player2_id'] != null);
+    if (matchDate != null && hasOpponent && !isPlayedWaiting) {
+      final tournament = match['tournaments'];
+      final stages = tournament is Map ? tournament['stages_config'] : null;
+      final mode = StageMode.ofMatch(match, stages is List ? stages : const []);
+      canEnterScore = switch (mode) {
+        StageMode.organizer => false,
+        // Mišriame etape aikštelė gali atsilaisvinti ir anksčiau.
+        StageMode.mixed => !DateTime.now().isBefore(
+            DateTime(matchDate.year, matchDate.month, matchDate.day),
+          ),
+        StageMode.players => DateTime.now().isAfter(
+            matchDate.add(MatchConstants.matchActivationGracePeriod),
+          ),
+      };
     }
 
     return GestureDetector(

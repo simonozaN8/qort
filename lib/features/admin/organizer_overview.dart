@@ -1,4 +1,5 @@
 import '../../core/utils/datetime_utils.dart';
+import '../tournament/stage_mode.dart';
 import '../tournament/tournament_engine.dart';
 import '../tournament/tournament_placement.dart' show isByeMatch;
 
@@ -132,13 +133,8 @@ class OrganizerOverview {
               : OrganizerStep.finish);
     }
 
-    bool organizerSchedules(Map<String, dynamic> m) {
-      final stage = stages.where((s) => s['id'] == m['stage']).firstOrNull;
-      final type = stage?['scheduling_type']?.toString() ?? '';
-      if (type.startsWith('Organizatorius')) return true;
-      return type.startsWith('Mišrus') &&
-          !TournamentEngine.isRoundRobinFormat(stage?['format']?.toString());
-    }
+    bool organizerSchedules(Map<String, dynamic> m) =>
+        StageMode.ofMatch(m, stages) == StageMode.organizer;
 
     bool stageEnding(Map<String, dynamic> m) {
       final stage = stages.where((s) => s['id'] == m['stage']).firstOrNull;

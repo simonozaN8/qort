@@ -10,6 +10,7 @@ import '../../core/constants/match_constants.dart';
 import '../../core/services/match_auto_activate_service.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
+import 'stage_mode.dart';
 
 class ScheduleTab extends StatefulWidget {
   final List<dynamic> matches;
@@ -18,7 +19,6 @@ class ScheduleTab extends StatefulWidget {
   final String? currentUserId;
   final bool isAdmin;
   final String venueType;
-  final String schedulingType;
   final Function(Map<String, dynamic>) onEnterScore;
   final Function(Map<String, dynamic>) onConfirmScore;
   final Function(Map<String, dynamic>) onDisputeScore;
@@ -32,7 +32,6 @@ class ScheduleTab extends StatefulWidget {
     this.currentUserId,
     this.isAdmin = false,
     this.venueType = "Aikštelė",
-    this.schedulingType = "Tik Žaidėjai (Patys tariasi)",
     required this.onEnterScore,
     required this.onConfirmScore,
     required this.onDisputeScore,
@@ -526,8 +525,8 @@ class _ScheduleTabState extends State<ScheduleTab> {
     final venueName = match['venue_name'];
     final locationName = match['location_name'];
 
-    bool isOrganizerDriven =
-        widget.schedulingType == "Organizatorius (Veda viską)";
+    final mode = StageMode.ofMatch(match, widget.stages);
+    final isOrganizerDriven = mode == StageMode.organizer;
 
     return Container(
       decoration: BoxDecoration(
@@ -792,7 +791,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
                 status,
                 isMeP1,
                 isMeP2,
-                isOrganizerDriven,
+                mode,
                 scheduledTime != null,
               ),
             ),
@@ -813,24 +812,29 @@ class _ScheduleTabState extends State<ScheduleTab> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Row(
-                    children: [
-                      Icon(
-                        LucideIcons.shieldAlert,
-                        color: Colors.blue,
-                        size: 14,
-                      ),
-                      SizedBox(width: 5),
-                      Text(
-                        "ADMIN KONTROLĖ",
-                        style: TextStyle(
+                  const Expanded(
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.shieldAlert,
                           color: Colors.blue,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1,
+                          size: 14,
                         ),
-                      ),
-                    ],
+                        SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            "ADMIN KONTROLĖ",
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.blue,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Row(
                     children: [
@@ -941,7 +945,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
     String status,
     bool isMeP1,
     bool isMeP2,
-    bool isOrganizerDriven,
+    StageMode mode,
     bool hasTime,
   ) {
     if (status == 'pending') {
@@ -974,8 +978,8 @@ class _ScheduleTabState extends State<ScheduleTab> {
             ),
           ],
         );
-      } else if (isMeP1 || isMeP2) {
-        if (isOrganizerDriven) {
+      } else if ((isMeP1 || isMeP2) && !mode.playerCanEnter(match)) {
+        if (mode == StageMode.organizer) {
           return Center(
             child: Text(
               hasTime
@@ -998,8 +1002,18 @@ class _ScheduleTabState extends State<ScheduleTab> {
       }
     }
 
-    if (status == 'active') {
-      if (isMeP1 || isMeP2) {
+    if (isMeP1 || isMeP2) {
+      if (status == 'active' && mode == StageMode.organizer) {
+        return const Center(
+          child: Text(
+            "Rezultatą įves organizatorius.",
+            style: TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        );
+      }
+      if (match['player1_id'] != null &&
+          match['player2_id'] != null &&
+          mode.playerCanEnter(match)) {
         return SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(

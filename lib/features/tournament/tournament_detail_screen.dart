@@ -17,6 +17,7 @@ import 'standings_tab.dart';
 import 'tournament_bracket_view.dart';
 import 'tournament_chat_tab.dart';
 import 'schedule_tab.dart';
+import 'stage_mode.dart';
 import 'ladder_tab.dart';
 import 'results_tab.dart';
 import 'tournament_engine.dart';
@@ -1434,7 +1435,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     String details,
   ) async {
     try {
-      await Supabase.instance.client
+      final saved = await Supabase.instance.client
           .from('matches')
           .update({
             'score_p1': s1,
@@ -1444,8 +1445,14 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
             'submitter_id': _currentUserId,
             'submitted_at': DateTime.now().toIso8601String(),
           })
-          .eq('id', match['id']);
+          .eq('id', match['id'])
+          .inFilter('status', resultOpenStatuses)
+          .select('id');
       _loadAllData();
+      if (saved.isEmpty) {
+        _showError('Šio mačo rezultatas jau įvestas.');
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1816,14 +1823,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     final palette = context.qortPalette;
 
     bool isLadder = widget.tournament['format'] == "Ladder (Piramidė)";
-    String schedulingType = "Tik Žaidėjai (Patys tariasi)";
 
     if (_stages.isNotEmpty) {
       if (_stages[0]['format'] == "Ladder (Piramidė)") {
         isLadder = true;
-      }
-      if (_stages[0]['scheduling_type'] != null) {
-        schedulingType = _stages[0]['scheduling_type'];
       }
     }
 
@@ -1989,7 +1992,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                     currentUserId: _currentUserId,
                     isAdmin: _isAdmin,
                     venueType: widget.tournament['venue_type'] ?? "Aikštelė",
-                    schedulingType: schedulingType,
                     onEnterScore: (m) =>
                         _showScoreDialog(m, isAdminOverride: _isAdmin),
                     onConfirmScore: (m) => _finalizeMatch(m, "Confirmed"),
