@@ -62,7 +62,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   List<dynamic> _stages = [];
   String? _tournamentStatus;
   bool _forceShowResults = false;
-  final Set<int> _builtTabs = {0};
+  late final Set<int> _builtTabs = {0, widget.initialTabIndex};
 
   /// Trumpas cache — greitas antras atidarymas to paties turnyro.
   static final Map<String, _TournamentDetailCache> _detailCache = {};
@@ -125,6 +125,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     old.removeListener(_onTabChanged);
     final idx = (preferIndex ?? old.index).clamp(0, len - 1);
     _tabController = TabController(length: len, vsync: this, initialIndex: idx);
+    _builtTabs.add(idx);
     _tabController.addListener(_onTabChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }

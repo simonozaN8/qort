@@ -2002,6 +2002,8 @@ class _AdminTournamentControlScreenState
 
   void _showError(String msg) {
     if (mounted) {
+      // Klaida nelaukia, kol dings ankstesnis pranešimas.
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),

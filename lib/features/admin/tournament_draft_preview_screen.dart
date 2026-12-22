@@ -30,6 +30,7 @@ class _TournamentDraftPreviewScreenState
   String _approvalStatus = EventOrganizerPolicy.approvalDraft;
   String? _rejectionReason;
   bool _loading = true;
+  int _version = 0;
 
   @override
   void initState() {
@@ -83,6 +84,7 @@ class _TournamentDraftPreviewScreenState
         builder: (_) => CreateEventScreen(editEventId: widget.eventId),
       ),
     );
+    _version++;
     await _reload();
   }
 
@@ -431,6 +433,8 @@ class _TournamentDraftPreviewScreenState
           ],
           Expanded(
             child: EventDetailScreen(
+              // Po redagavimo renginys užkraunamas iš naujo.
+              key: ValueKey(_version),
               event: {'id': widget.eventId},
               previewMode: true,
             ),

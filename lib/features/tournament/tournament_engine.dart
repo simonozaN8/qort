@@ -1265,30 +1265,34 @@ class TournamentEngine {
     }
   }
 
+  /// Ar sužaisti visi mačai ir nebėra etapo, į kurį dar reikia perduoti.
+  /// Piramidė pati nesibaigia: ją užbaigia organizatorius.
   static Future<bool> _isTournamentComplete(
     SupabaseClient client,
     String tournamentId,
   ) async {
-    final matches = await client
-        .from('matches')
-        .select('id, status, player1_id, player2_id')
-        .eq('tournament_id', tournamentId)
-        .limit(QueryLimits.tournamentMatches);
-
-    var hasPlayable = false;
-    for (final m in matches) {
-      final p1 = m['player1_id']?.toString();
-      final p2 = m['player2_id']?.toString();
-      final both =
-          p1 != null && p1.isNotEmpty && p2 != null && p2.isNotEmpty;
-      if (!both) continue;
-      hasPlayable = true;
-      final status = m['status']?.toString() ?? '';
-      if (status != 'completed' && status != 'cancelled') {
-        return false;
-      }
+    final matches = (await _fetchAll('matches', tournamentId))
+        .where((m) => m['stage'] != 'ladder')
+        .toList();
+    final playable = matches
+        .where((m) => m['player1_id'] != null && m['player2_id'] != null);
+    if (playable.isEmpty ||
+        playable.any((m) =>
+            m['status'] != 'completed' && m['status'] != 'cancelled')) {
+      return false;
     }
-    return hasPlayable;
+
+    final tournament = await client
+        .from('tournaments')
+        .select('stages_config')
+        .eq('id', tournamentId)
+        .single();
+    final config = tournament['stages_config'];
+    final stages = config is List ? config.whereType<Map>() : const <Map>[];
+    final ids = {for (final s in stages) s['id']};
+    final started = {for (final m in matches) m['stage']};
+    return !stages.any((s) =>
+        ids.contains(s['advance_to']) && !started.contains(s['advance_to']));
   }
 
   /// Užtikrina bracket perkėlimą po serverio auto-complete (be Flutter).
