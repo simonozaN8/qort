@@ -233,7 +233,12 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
         _pricingTiers.add(draft);
       }
       if (_pricingTiers.isEmpty) {
-        _pricingTiers.add(_PricingTierDraft(name: 'Įprasta', priceText: '20'));
+        final fee = tournaments.isEmpty
+            ? null
+            : num.tryParse('${(tournaments.first as Map)['entry_fee']}');
+        _pricingTiers.add(
+          _PricingTierDraft(name: 'Įprasta', priceText: '${fee ?? 0}'),
+        );
       }
 
       _divisions.clear();
@@ -313,7 +318,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           }
         });
         await _refreshSportEntry();
-        if (_rulesCtrl.text.trim().isEmpty) {
+        // Redaguojant taisyklės ateina iš renginio.
+        if (!_isEditMode && _rulesCtrl.text.trim().isEmpty) {
           await _loadRulesTemplate(_selectedSport, silent: true);
         }
       }
@@ -465,6 +471,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       }
 
       if (!mounted) return;
+      // Automatinis šablonas niekada neperrašo jau esamų taisyklių.
+      if (silent && _rulesCtrl.text.trim().isNotEmpty) return;
 
       setState(() {
         _rulesCtrl.text = template.content;
