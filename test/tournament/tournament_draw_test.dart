@@ -37,6 +37,18 @@ void main() {
             for (var i = 0; i < n; i++) i ~/ groups,
           ].take(byes.length);
           expect(byes, best, reason: reason);
+
+          // Stipriausios poros skirtingose medžio dalyse: du nugalėtojai —
+          // skirtingose pusėse, keturi — skirtinguose ketvirčiuose.
+          final winners = [
+            for (final (i, (a, b)) in pairs.indexed)
+              if (a[1] == '0' || b?[1] == '0') i,
+          ];
+          for (final parts in [2, 4, 8]) {
+            if (parts > half || winners.length < groups) continue;
+            final used = {for (final i in winners) i * parts ~/ half};
+            expect(used, hasLength(min(parts, groups)), reason: reason);
+          }
         }
       }
     }

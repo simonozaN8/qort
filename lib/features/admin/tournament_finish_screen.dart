@@ -224,7 +224,9 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
     final total = plan.realMatches.length;
     final absent = plan.absent.length;
     return [
-      if (plan.unplayed.isEmpty)
+      if (total == 0)
+        'Mačų nebuvo.'
+      else if (plan.unplayed.isEmpty)
         'Sužaisti visi mačai ($total).'
       else
         'Nesužaista mačų: ${plan.unplayed.length} iš $total.',

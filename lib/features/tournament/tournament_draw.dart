@@ -40,7 +40,8 @@ class DrawSeed {
 
 /// Sudaro [pairCount] porų. Laisvą ratą (null varžovas) gauna geriausiai
 /// pasirodę, stipresnioji pusė traukiama su silpnesniąja, o tos pačios grupės
-/// žaidėjai nesusitinka, kol tai įmanoma. [played] — jau žaidusių tarpusavyje
+/// žaidėjai nesusitinka, kol tai įmanoma. Poros surikiuotos medžio tvarka:
+/// stipriausieji išskirstyti taip, kad susitiktų kuo vėliau. [played] — jau žaidusių tarpusavyje
 /// raktai ([swissPairKey]).
 List<(String, String?)> drawPairs(
   List<DrawSeed> seeds,
@@ -93,8 +94,25 @@ List<(String, String?)> drawPairs(
 
   while (improve()) {}
 
-  return [
+  final order = {for (final (i, s) in ranked.indexed) s.id: i};
+  int best((String, String?) pair) =>
+      min(order[pair.$1]!, order[pair.$2] ?? ranked.length);
+  final pairs = [
     for (var i = 0; i < half; i++) (slots[i].id, slots[i + half].id),
     for (final s in slots.skip(2 * half)) (s.id, null),
-  ]..shuffle(random);
+  ]..sort((a, b) => best(a).compareTo(best(b)));
+  return [for (final i in _bracketOrder(pairCount)) pairs[i]];
+}
+
+/// Kurios poros pagal stiprumą eina medžio vietose: 4 — [0, 3, 1, 2], todėl
+/// dvi stipriausios susitinka tik finale, keturios — pusfinaliuose.
+List<int> _bracketOrder(int count) {
+  var order = [0];
+  while (order.length < count) {
+    final size = order.length * 2;
+    order = [
+      for (final i in order) ...[i, size - 1 - i],
+    ];
+  }
+  return order.where((i) => i < count).toList();
 }

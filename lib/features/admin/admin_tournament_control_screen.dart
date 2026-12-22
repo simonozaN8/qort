@@ -4711,7 +4711,14 @@ class _AdminTournamentControlScreenState
                           help: QortFormHelpTexts.stageGroupCount,
                           trailing: Text(
                             _groupSizeHint(
-                              divParticipants.length,
+                              divParticipants
+                                  .where((p) =>
+                                      p['division'] != null ||
+                                      TournamentEngine.hasOneDivision(
+                                        _stages,
+                                        _tournamentDivisions,
+                                      ))
+                                  .length,
                               int.tryParse('${stage['group_count']}') ?? 2,
                             ),
                             style: const TextStyle(
