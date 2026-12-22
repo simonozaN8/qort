@@ -251,11 +251,11 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     try {
       await Clipboard.setData(ClipboardData(text: url));
     } catch (_) {
-      message = url;
+      message = 'Nukopijuoti nepavyko, nuoroda: $url';
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: SelectableText(message)));
   }
 
   Future<void> _loadEvent() async {
@@ -381,7 +381,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
   Widget _infoRowClickable({
     required IconData icon,
     required String text,
-    required double indent,
+    double indent = 0,
     required VoidCallback onTap,
   }) {
     return Padding(
@@ -479,6 +479,16 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
               text: phone,
               indent: 28,
               onTap: () => _launchUri(Uri.parse('tel:$phone')),
+            ),
+          ],
+          if (!widget.previewMode) ...[
+            const SizedBox(height: 12),
+            _infoRowClickable(
+              icon: LucideIcons.link,
+              text: e['is_private'] == true
+                  ? 'Kopijuoti pakvietimo nuorodą'
+                  : 'Kopijuoti nuorodą',
+              onTap: _copyLink,
             ),
           ],
         ],
@@ -765,14 +775,6 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
             pinned: true,
             backgroundColor: QortColors.surface,
             iconTheme: const IconThemeData(color: QortColors.textPrimary),
-            actions: [
-              if (!widget.previewMode)
-                IconButton(
-                  tooltip: 'Kopijuoti nuorodą',
-                  icon: const Icon(LucideIcons.link),
-                  onPressed: _copyLink,
-                ),
-            ],
             flexibleSpace: FlexibleSpaceBar(
               background: ClipRect(
                 child: TournamentComposerWidget(
