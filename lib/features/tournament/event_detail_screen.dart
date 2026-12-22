@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_mode_colors.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -10,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'tournament_detail_screen.dart';
 import '../../core/widgets/stock_image_attribution.dart';
 import '../admin/tournament_composer_widget.dart';
+import '../../core/constants/tournament_links.dart';
 import '../../core/services/event_sponsor_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/utils/datetime_utils.dart';
@@ -238,6 +240,22 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     final EventSponsor? main = mainList.isNotEmpty ? mainList.first : null;
     final extras = _eventSponsors.where((s) => !s.isMain).toList();
     return (main, extras);
+  }
+
+  Future<void> _copyLink() async {
+    final event = _event ?? widget.event;
+    final url = TournamentLinks.eventUrl(event['id'].toString());
+    var message = event['is_private'] == true
+        ? 'Pakvietimo nuoroda nukopijuota. Renginį matys visi, kas ją gaus.'
+        : 'Nuoroda nukopijuota';
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+    } catch (_) {
+      message = url;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadEvent() async {
@@ -747,6 +765,14 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
             pinned: true,
             backgroundColor: QortColors.surface,
             iconTheme: const IconThemeData(color: QortColors.textPrimary),
+            actions: [
+              if (!widget.previewMode)
+                IconButton(
+                  tooltip: 'Kopijuoti nuorodą',
+                  icon: const Icon(LucideIcons.link),
+                  onPressed: _copyLink,
+                ),
+            ],
             flexibleSpace: FlexibleSpaceBar(
               background: ClipRect(
                 child: TournamentComposerWidget(

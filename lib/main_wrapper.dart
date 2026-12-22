@@ -15,7 +15,9 @@ import 'features/blitz/blitz_screen.dart';
 import 'features/training/open_matches_screen.dart';
 import 'features/home/feed_screen.dart';
 import 'features/home/inbox_screen.dart';
+import 'core/services/event_link_service.dart';
 import 'core/services/user_profile_loader.dart';
+import 'features/tournament/event_detail_screen.dart';
 
 enum _HeaderModeLabelStyle { iconOnly, short, full }
 
@@ -66,6 +68,31 @@ class _MainWrapperState extends State<MainWrapper> {
   void initState() {
     super.initState();
     _loadUserData();
+    _openInitialLink();
+  }
+
+  Future<void> _openInitialLink() async {
+    final link = EventLinkService.takeInitial();
+    if (link == null) return;
+    String? message;
+    try {
+      final event = await EventLinkService.resolve(link);
+      if (!mounted) return;
+      if (event != null) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => EventDetailScreen(event: event)),
+        );
+        return;
+      }
+      message = 'Renginys nerastas arba jums nematomas.';
+    } catch (e) {
+      debugPrint('Nuorodos atidarymo klaida: $e');
+      message = 'Nepavyko atidaryti nuorodos. Pabandykite dar kartą.';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadUserData() async {

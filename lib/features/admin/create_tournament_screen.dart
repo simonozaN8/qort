@@ -1939,7 +1939,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
+                  Expanded(
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
@@ -1951,7 +1952,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         ),
                       ),
                       Text(
-                        _isPrivate ? "Tik su pakvietimais" : "Viešai matomas",
+                        _isPrivate
+                            ? "Matomas tik dalyviams ir gavusiems nuorodą"
+                            : "Viešai matomas",
                         style: TextStyle(
                           color: _isPrivate
                               ? const Color(0xFFD946EF)
@@ -1960,6 +1963,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         ),
                       ),
                     ],
+                  ),
                   ),
                   Switch(
                     value: _isPrivate,

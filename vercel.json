@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/event/:id", "destination": "/index.html" },
+    { "source": "/tournament/:id", "destination": "/index.html" }
+  ]
+}
