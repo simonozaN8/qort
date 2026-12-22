@@ -1632,81 +1632,136 @@ class TournamentEngine {
     }
   }
 
-  /// Perkelia laimėtoją/pralaimėtoją į kitą raundą (single elimination).
-  static Future<void> moveWinnerToNextRound(
+  /// Kur medyje turi atsidurti užbaigto mačo žaidėjai. [stageMatches] — visi to
+  /// etapo mačai (užtenka `round`). Be `matchNum` — vietų mačas (50 ir daugiau),
+  /// kuriame tinka bet kuri laisva vieta.
+  static List<({int round, int? matchNum, bool isP1, String playerId})>
+      _bracketMoves(
     Map<String, dynamic> match,
     String winnerId,
-  ) async {
+    Iterable<Map<String, dynamic>> stageMatches,
+  ) {
     // Grupių ir šveicariškos sistemos mačai į kitą raundą neveda.
-    if (match['group_name'] != null) return;
-    final client = Supabase.instance.client;
+    if (match['group_name'] != null) return const [];
     final r = int.tryParse(match['round'].toString()) ?? 1;
     final m = int.tryParse(match['match_num'].toString()) ?? 1;
-    final tId = match['tournament_id'].toString();
-    final stage = match['stage'].toString();
-
     final loserId = match['player1_id'] == winnerId
         ? match['player2_id']?.toString()
         : match['player1_id']?.toString();
 
-    final nextM = (m + 1) ~/ 2;
-    final isP1 = (m % 2) != 0;
+    ({int round, int? matchNum, bool isP1, String playerId}) placement(
+      int round,
+      String playerId,
+    ) =>
+        (round: round, matchNum: null, isP1: false, playerId: playerId);
 
-    final allMatches = await client
-        .from('matches')
-        .select('round')
-        .eq('tournament_id', tId)
-        .eq('stage', stage);
+    // Placement mačų grandinė (legacy 50→51/52)
+    if (r == 50 && loserId != null) {
+      return [placement(51, winnerId), placement(52, loserId)];
+    }
+    if (r >= 50) return const []; // 97/98/99 — galutiniai placement, ne advance
+
     var maxRound = 1;
     var hasThirdPlace = false;
     var hasAllPlaces = false;
-
-    for (final mx in allMatches) {
+    for (final mx in stageMatches) {
       final rnd = int.tryParse(mx['round'].toString()) ?? 1;
       if (rnd < 50 && rnd > maxRound) maxRound = rnd;
       if (rnd == 99) hasThirdPlace = true;
       if (rnd == 98 || rnd == 97 || rnd == 50) hasAllPlaces = true;
     }
 
-    // Placement mačų grandinė (legacy 50→51/52)
-    if (r == 50 && loserId != null) {
-      await _fillPlacementSlot(client, tId, stage, 51, winnerId);
-      await _fillPlacementSlot(client, tId, stage, 52, loserId);
-      return;
-    }
+    return [
+      if (r < maxRound)
+        (
+          round: r + 1,
+          matchNum: (m + 1) ~/ 2,
+          isP1: m.isOdd,
+          playerId: winnerId,
+        ),
+      if (loserId != null && loserId.isNotEmpty) ...[
+        // SF pralaimėtojas → 3 vietos (99)
+        if (r == maxRound - 1 && hasThirdPlace) placement(99, loserId),
+        // QF pralaimėtojai → 5v (98) ir 7v (97)
+        if (r == maxRound - 2 && hasAllPlaces)
+          placement(m.isOdd ? 98 : 97, loserId),
+      ],
+    ];
+  }
 
-    if (r >= 50) return; // 97/98/99 — galutiniai placement, ne advance
+  /// Perkelia laimėtoją/pralaimėtoją į kitą raundą (single elimination).
+  static Future<void> moveWinnerToNextRound(
+    Map<String, dynamic> match,
+    String winnerId,
+  ) async {
+    if (match['group_name'] != null) return;
+    final client = Supabase.instance.client;
+    final tId = match['tournament_id'].toString();
+    final stage = match['stage'].toString();
 
-    if (r < maxRound) {
+    final stageMatches = await client
+        .from('matches')
+        .select('round')
+        .eq('tournament_id', tId)
+        .eq('stage', stage);
+
+    for (final move in _bracketMoves(match, winnerId, stageMatches)) {
+      final matchNum = move.matchNum;
+      if (matchNum == null) {
+        await _fillPlacementSlot(client, tId, stage, move.round, move.playerId);
+        continue;
+      }
       final nextMatches = await client
           .from('matches')
           .select('id')
           .eq('tournament_id', tId)
           .eq('stage', stage)
-          .eq('round', r + 1)
-          .eq('match_num', nextM);
+          .eq('round', move.round)
+          .eq('match_num', matchNum);
       if (nextMatches.isNotEmpty) {
         await _assignPlayerToSlotIfNeeded(
           client,
           nextMatches.first['id'].toString(),
-          isP1,
-          winnerId,
+          move.isP1,
+          move.playerId,
         );
       }
     }
+  }
 
-    if (loserId == null || loserId.isEmpty) return;
-
-    // SF pralaimėtojas → 3 vietos (99)
-    if (r == maxRound - 1 && hasThirdPlace) {
-      await _fillPlacementSlot(client, tId, stage, 99, loserId);
+  /// Užbaigti mačai, kurių žaidėjai dar neperkelti į jiems skirtą laisvą vietą.
+  static List<Map<String, dynamic>> matchesToAdvance(
+    List<Map<String, dynamic>> matches,
+  ) {
+    bool empty(dynamic id) => id == null || id.toString().isEmpty;
+    final byStage = <String, List<Map<String, dynamic>>>{};
+    for (final m in matches) {
+      byStage.putIfAbsent(m['stage'].toString(), () => []).add(m);
     }
-
-    // QF pralaimėtojai → 5v (98) ir 7v (97)
-    if (r == maxRound - 2 && hasAllPlaces) {
-      final placementRound = (m % 2 == 1) ? 98 : 97;
-      await _fillPlacementSlot(client, tId, stage, placementRound, loserId);
-    }
+    return [
+      for (final m in matches)
+        if (m['status'] == 'completed' && m['winner_id'] != null)
+          if (_bracketMoves(
+            m,
+            m['winner_id'].toString(),
+            byStage[m['stage'].toString()]!,
+          ).any((move) {
+            final targets = byStage[m['stage'].toString()]!.where((t) =>
+                t['round'].toString() == '${move.round}' &&
+                (move.matchNum == null ||
+                    t['match_num'].toString() == '${move.matchNum}'));
+            if (move.matchNum != null) {
+              return targets.any(
+                  (t) => empty(t[move.isP1 ? 'player1_id' : 'player2_id']));
+            }
+            return !targets.any((t) =>
+                    t['player1_id'] == move.playerId ||
+                    t['player2_id'] == move.playerId) &&
+                targets.any(
+                    (t) => empty(t['player1_id']) || empty(t['player2_id']));
+          }))
+            m,
+    ];
   }
 
   /// Ar sužaisti visi mačai ir nebėra etapo, į kurį dar reikia perduoti.
@@ -1752,17 +1807,9 @@ class TournamentEngine {
 
   /// Užtikrina bracket perkėlimą po serverio auto-complete (be Flutter).
   static Future<void> reconcileBracketAdvances(String tournamentId) async {
-    final client = Supabase.instance.client;
-    final matches = await client
-        .from('matches')
-        .select()
-        .eq('tournament_id', tournamentId)
-        .eq('status', 'completed')
-        .not('winner_id', 'is', null)
-        .limit(QueryLimits.tournamentMatches);
-
-    for (final raw in matches) {
-      final match = Map<String, dynamic>.from(raw as Map);
+    // Beveik visada perkelti nėra ko, todėl tikrinama iš vieno skaitymo.
+    final matches = await _fetchAll('matches', tournamentId);
+    for (final match in matchesToAdvance(matches)) {
       await moveWinnerToNextRound(match, match['winner_id'].toString());
     }
     await advanceSwissRounds(tournamentId);

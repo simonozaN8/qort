@@ -813,11 +813,26 @@ class _AdminTournamentControlScreenState
       }
       if (!_tabs.contains(_selectedTab)) _selectedTab = _tabs.first;
 
-      final pData = await client
-          .from('tournament_participants')
-          .select()
-          .eq('tournament_id', tId)
-          .limit(QueryLimits.tournamentParticipants);
+      final (pData, mData, tData) = await (
+        client
+            .from('tournament_participants')
+            .select()
+            .eq('tournament_id', tId)
+            .limit(QueryLimits.tournamentParticipants)
+            .then((rows) => rows),
+        client
+            .from('matches')
+            .select()
+            .eq('tournament_id', tId)
+            .limit(QueryLimits.tournamentMatches)
+            .then((rows) => rows),
+        client
+            .from('tournaments')
+            .select('stages_config, venue_type, status, finished_at')
+            .eq('id', tId)
+            .maybeSingle()
+            .then<Map<String, dynamic>?>((row) => row, onError: (_) => null),
+      ).wait;
 
       Map<String, bool> tempGlobalInjuries = {};
       if (pData.isNotEmpty) {
@@ -836,51 +851,48 @@ class _AdminTournamentControlScreenState
         } catch (_) {}
       }
 
-      final mData = await client
-          .from('matches')
-          .select()
-          .eq('tournament_id', tId)
-          .limit(QueryLimits.tournamentMatches);
-
       // Sponsors (event-level)
       final eventId = widget.tournament['event_id']?.toString();
       List<EventSponsor> sponsors = [];
       if (eventId != null && eventId.isNotEmpty) {
-        try {
-          sponsors = await EventSponsorService.listByEvent(eventId);
-        } catch (_) {}
-        try {
-          final ev = await client
-              .from('events')
-              .select(
-                'organizer, organizer_email, organizer_phone, registration_deadline, status',
-              )
-              .eq('id', eventId)
-              .maybeSingle();
-          if (ev != null) {
-            _eventStatus = ev['status']?.toString();
-            _organizerCtrl.text = ev['organizer']?.toString() ?? '';
-            _organizerEmailCtrl.text = ev['organizer_email']?.toString() ?? '';
-            _organizerPhoneCtrl.text = ev['organizer_phone']?.toString() ?? '';
-            final rd = ev['registration_deadline'];
-            _registrationDeadline = rd != null
-                ? DateTimeUtils.fromIso(rd.toString())
-                : null;
-          }
-          try {
-            _pricingTiers = await PricingTierService.listByEvent(eventId);
-          } catch (_) {
-            _pricingTiers = [];
-          }
-        } catch (_) {}
+        await Future.wait([
+          () async {
+            try {
+              sponsors = await EventSponsorService.listByEvent(eventId);
+            } catch (_) {}
+          }(),
+          () async {
+            try {
+              _pricingTiers = await PricingTierService.listByEvent(eventId);
+            } catch (_) {
+              _pricingTiers = [];
+            }
+          }(),
+          () async {
+            try {
+              final ev = await client
+                  .from('events')
+                  .select(
+                    'organizer, organizer_email, organizer_phone, registration_deadline, status',
+                  )
+                  .eq('id', eventId)
+                  .maybeSingle();
+              if (ev == null) return;
+              _eventStatus = ev['status']?.toString();
+              _organizerCtrl.text = ev['organizer']?.toString() ?? '';
+              _organizerEmailCtrl.text =
+                  ev['organizer_email']?.toString() ?? '';
+              _organizerPhoneCtrl.text =
+                  ev['organizer_phone']?.toString() ?? '';
+              final rd = ev['registration_deadline'];
+              _registrationDeadline =
+                  rd != null ? DateTimeUtils.fromIso(rd.toString()) : null;
+            } catch (_) {}
+          }(),
+        ]);
       }
 
       try {
-        final tData = await client
-            .from('tournaments')
-            .select('stages_config, venue_type, status, finished_at')
-            .eq('id', tId)
-            .maybeSingle();
         if (tData != null) {
           widget.tournament['status'] = tData['status'];
           widget.tournament['finished_at'] = tData['finished_at'];
