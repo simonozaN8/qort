@@ -378,6 +378,9 @@ class OrganizerOverviewView extends StatelessWidget {
             ? 'Sužaista mačų: ${s.done}'
             : 'Sužaista ${s.done} iš ${s.total}'
                 '${s.swissRound == null ? '' : ', ratas ${s.swissRound} iš ${s.swissRounds}'}';
+    final unplayed = s.passedOn && s.open > 0 && !s.isLadder
+        ? ', liko nesužaistų: ${s.open}'
+        : '';
     // Pagrindinio žingsnio mygtukas jau yra viršuje.
     final offer = !closed && s.step != null && s != overview.stage;
     final action = !s.readyAt(now) && s.step != OrganizerStep.chooseRouting
@@ -407,7 +410,7 @@ class OrganizerOverviewView extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      state,
+                      '$state$unplayed',
                       style: TextStyle(color: p.textSecondary, fontSize: 12),
                     ),
                   ],
@@ -428,7 +431,7 @@ class OrganizerOverviewView extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: s.done / s.total,
                 minHeight: 4,
-                color: s.done == s.total && s.swissRound == null
+                color: s.passedOn || s.done == s.total && s.swissRound == null
                     ? p.success
                     : p.primary,
                 backgroundColor: p.border,

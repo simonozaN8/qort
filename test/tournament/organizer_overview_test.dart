@@ -109,6 +109,22 @@ void main() {
     expect(o.stages.last.total, 1);
   });
 
+  test('perduoto etapo nesužaisti mačai užbaigti netrukdo', () {
+    final o = look([
+      stage('g', to: 'f', mode: 'Organizatorius (Veda viską)'),
+      stage('f', format: cup),
+    ], [
+      match('g', '1', '2', status: 'completed'),
+      match('g', '3', '4'),
+      match('g', '1', '4', time: '2026-12-20T10:00:00Z'),
+      match('f', '1', '2', status: 'completed'),
+    ]);
+    expect(o.step, OrganizerStep.finish);
+    expect(o.openMatches, 0);
+    expect(o.overdue, isEmpty);
+    expect(o.unscheduled, isEmpty);
+  });
+
   test('atšaukti mačai laukti neverčia', () {
     final o = look([stage('g')], [
       match('g', '1', '2', status: 'completed'),
@@ -194,6 +210,16 @@ void main() {
     expect(o.unpaid, isEmpty);
     o = look([stage('g', mode: 'Organizatorius (Veda viską)')], matches);
     expect(o.unscheduled.length, 1);
+  });
+
+  test('atpažįsta ir naujas, ir senas mokėjimo būsenas', () {
+    bool paid(String? s) => isPaidToOrganizer({'payment_status': s});
+    bool unpaid(String? s) => isUnpaidParticipant({'payment_status': s});
+    expect([paid('paid'), paid('paid_cash')], [true, true]);
+    expect([unpaid('unpaid'), unpaid('pending')], [true, true]);
+    for (final s in ['not_required', 'paid_online', null]) {
+      expect([paid(s), unpaid(s)], [false, false]);
+    }
   });
 
   test('nežaidę rodomi tik įpusėjus', () {

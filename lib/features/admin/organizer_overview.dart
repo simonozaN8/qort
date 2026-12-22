@@ -24,6 +24,7 @@ class StageProgress {
     required this.open,
     required this.started,
     required this.isLadder,
+    required this.passedOn,
     required this.step,
     this.swissRound,
     this.swissRounds,
@@ -40,6 +41,9 @@ class StageProgress {
   final int open;
   final bool started;
   final bool isLadder;
+
+  /// Dalyviai jau perduoti toliau: likę mačai nieko nebelemia.
+  final bool passedOn;
 
   /// [OrganizerStep.nextRound], [OrganizerStep.passOn],
   /// [OrganizerStep.chooseRouting] arba null, kai daryti nėra ko.
@@ -89,10 +93,19 @@ class OrganizerOverview {
     required DateTime now,
   }) {
     final real = matches.where((m) => !isByeMatch(m)).toList();
-    final open = real.where(_isOpen).toList();
     final progress = [
       for (final s in stages) _progress(s, stages, matches, participants),
     ];
+    // Perduoto etapo nesužaistų mačų nebelaukiama.
+    final left = {
+      for (final s in progress)
+        if (s.passedOn) s.isLadder ? 'ladder' : s.id,
+    }..removeAll([
+        for (final s in progress)
+          if (!s.passedOn && s.isLadder) 'ladder',
+      ]);
+    final open =
+        real.where((m) => _isOpen(m) && !left.contains(m['stage'])).toList();
     final started = progress.any((s) => s.started);
 
     OrganizerStep step;
@@ -191,9 +204,7 @@ class OrganizerOverview {
       unpaid: [
         if (!closed && hasFee)
           for (final p in participants)
-            if (const {'pending', 'unpaid', 'needs_payment'}
-                .contains(p['payment_status']))
-              p,
+            if (isUnpaidParticipant(p)) p,
       ],
       // Turnyro pradžioje dar niekas nežaidęs — tai ne problema.
       notPlayed: [
@@ -234,6 +245,14 @@ class OrganizerOverview {
         _ => 1,
       };
 }
+
+/// Serveris rašo `paid` ir `unpaid`; `paid_cash` ir `pending` — senesni įrašai.
+bool isPaidToOrganizer(Map participant) =>
+    const {'paid', 'paid_cash'}.contains(participant['payment_status']);
+
+bool isUnpaidParticipant(Map participant) =>
+    const {'unpaid', 'pending', 'needs_payment'}
+        .contains(participant['payment_status']);
 
 StageProgress _progress(
   Map<String, dynamic> stage,
@@ -291,6 +310,7 @@ StageProgress _progress(
     open: own.where(_isOpen).length,
     started: started,
     isLadder: isLadder,
+    passedOn: passedOn,
     step: step,
     swissRound: swiss.firstOrNull?.round,
     swissRounds: swiss.firstOrNull?.total,

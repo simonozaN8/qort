@@ -1537,7 +1537,7 @@ class _AdminTournamentControlScreenState
     String pId = participant['id'].toString();
     String uId = participant['user_id'].toString();
     bool isCheckedIn = participant['is_checked_in'] == true;
-    bool isPaidCash = participant['payment_status'] == 'paid_cash';
+    bool isPaidCash = isPaidToOrganizer(participant);
 
     if (action == 'replace') {
       _showReplacementDialog(pId, uId);
@@ -4452,12 +4452,10 @@ class _AdminTournamentControlScreenState
                           _globalInjuries[participant['user_id']] == true;
                       bool isLocalInjured = participant['is_injured'] == true;
                       bool isCheckedIn = participant['is_checked_in'] == true;
-                      bool isPaidCash =
-                          participant['payment_status'] == 'paid_cash';
+                      bool isPaidCash = isPaidToOrganizer(participant);
                       bool isPaidOnline =
                           participant['payment_status'] == 'paid_online';
-                      bool isUnpaid =
-                          participant['payment_status'] == 'pending';
+                      bool isUnpaid = isUnpaidParticipant(participant);
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         decoration: BoxDecoration(
