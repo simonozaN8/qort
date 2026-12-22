@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'core/push/push_client.dart';
 import 'core/theme/notification_bell.dart';
 import 'core/theme/qort_mode_colors.dart';
 import 'core/theme/qort_palette_extension.dart';
@@ -69,6 +72,7 @@ class _MainWrapperState extends State<MainWrapper> {
     super.initState();
     _loadUserData();
     _openInitialLink();
+    unawaited(PushClient.sync());
   }
 
   Future<void> _openInitialLink() async {

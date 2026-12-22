@@ -1,3 +1,4 @@
+import '../../core/constants/match_constants.dart';
 import 'tournament_engine.dart';
 
 /// Kas etape veda rezultatus ir derina laikus. Organizatorius rezultatą gali
@@ -22,6 +23,12 @@ enum StageMode {
     if (type.startsWith('Organizatorius')) return organizer;
     return players;
   }
+
+  static String confirmTimeLabel(Map? stage) =>
+      MatchConstants.confirmMinutesOptions[
+          int.tryParse('${stage?['confirm_minutes'] ?? ''}')] ??
+      MatchConstants.confirmMinutesOptions[
+          MatchConstants.defaultConfirmMinutes]!;
 
   static StageMode ofMatch(Map match, List<dynamic> stages) {
     final own = stages.whereType<Map>().where((s) =>

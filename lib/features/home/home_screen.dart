@@ -20,6 +20,7 @@ import 'home_live_widgets.dart';
 import 'home_proposal_dialog.dart';
 import '../profile/user_model.dart';
 import '../tournament/stage_mode.dart';
+import '../../core/push/push_enable_card.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 
@@ -224,7 +225,7 @@ class _HomeScreenState extends State<HomeScreen> {
           })
           .eq('id', match['id'])
           .inFilter('status', resultOpenStatuses)
-          .select('id');
+          .select();
       if (saved.isEmpty) {
         _showError('Šio mačo rezultatas jau įvestas.');
         _loadDashboardData();
@@ -232,7 +233,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       _showSuccess(
-        "Rezultatas pateiktas! Varžovas turi ${MatchConstants.confirmationTimeoutLabelFor(match)} jį patvirtinti.",
+        "Rezultatas pateiktas! ${MatchConstants.waitingNotice(saved.first)}",
       );
       _loadDashboardData();
     } catch (e) {
@@ -306,7 +307,9 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       _loadDashboardData();
     } catch (e) {
-      _showError("Nepavyko pateikti skundo: $e");
+      _showError(
+        "Nepavyko pateikti skundo: ${e is PostgrestException ? e.message : e}",
+      );
     }
   }
 
@@ -771,6 +774,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               _homeSummaryStrip(context),
               const SizedBox(height: 20),
+              if (_myTournaments.isNotEmpty)
+                const PushEnableCard(dismissible: true),
               if (_incomingProposals.isNotEmpty ||
                   _unscheduledMatches.isNotEmpty) ...[
                 _sectionHeader(
@@ -1060,7 +1065,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        "Laukiama varžovo patvirtinimo. Jei nepatvirtins per ${MatchConstants.confirmationTimeoutLabelFor(match)} – užsiskaitys automatiškai.",
+                                        MatchConstants.waitingNotice(match),
                                         style: TextStyle(
                                           color: Colors.orange.shade300,
                                           fontSize: 12,
@@ -1078,6 +1083,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                       style: TextStyle(
                                         color: p.textPrimary,
                                         fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      MatchConstants.confirmNotice(match),
+                                      style: TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 12,
                                       ),
                                     ),
                                     const SizedBox(height: 10),

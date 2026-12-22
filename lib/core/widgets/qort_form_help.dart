@@ -105,6 +105,10 @@ class QortFormHelpTexts {
       'Tik žaidėjai: patys tariasi ir įveda rezultatą. Mišrus: rezultatą gali '
       'įvesti ir dalyviai, ir organizatorius, tinka savaitgalio turnyrui keliose '
       'aikštelėse. Organizatorius: laikus skiria ir rezultatus įveda tik jis.';
+  static const stageConfirmTime =
+      'Vienam dalyviui įvedus rezultatą, varžovas iškart gauna pranešimą. Per šį '
+      'laiką jis gali patvirtinti arba apskųsti. Vėliau rezultatas užskaitomas ir '
+      'apskųsti nebegalima, bet organizatorius jį vis dar gali pataisyti.';
   static const stageStartDate =
       'Etapo pradžios data tęstiniams turnyrams. Tuščia — etapas be fiksuoto termino.';
   static const stageEndDate =

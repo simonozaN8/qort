@@ -32,3 +32,9 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/gemini-visual-spec/deno.json"
 entrypoint = "./functions/gemini-visual-spec/index.ts"
+
+[functions.send-push]
+enabled = true
+verify_jwt = false
+import_map = "./functions/send-push/deno.json"
+entrypoint = "./functions/send-push/index.ts"

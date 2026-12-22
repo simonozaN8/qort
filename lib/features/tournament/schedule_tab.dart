@@ -1039,7 +1039,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
       final amISubmitter = widget.currentUserId == submitterId;
 
       if (!amISubmitter && (isMeP1 || isMeP2)) {
-        return Row(
+        final buttons = Row(
           children: [
             Expanded(
               child: OutlinedButton(
@@ -1064,11 +1064,23 @@ class _ScheduleTabState extends State<ScheduleTab> {
             ),
           ],
         );
+        return Column(
+          children: [
+            Text(
+              MatchConstants.confirmNotice(match),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            buttons,
+          ],
+        );
       } else if (amISubmitter) {
-        return const Center(
+        return Center(
           child: Text(
-            "Laukiama varžovo patvirtinimo.",
-            style: TextStyle(color: Colors.grey, fontSize: 12),
+            MatchConstants.waitingNotice(match),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
         );
       }

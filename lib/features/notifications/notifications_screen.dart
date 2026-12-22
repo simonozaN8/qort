@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
+import '../../core/push/push_enable_card.dart';
 import '../../core/services/team_name_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -233,7 +234,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         heroHeadline: 'Viskas perskaityta',
         subtitle: 'Nauji pakvietimai atsiras čia',
         onRefresh: _loadAll,
-        child: _buildEmpty(),
+        child: Column(children: [const PushEnableCard(), _buildEmpty()]),
       );
     }
 
@@ -246,6 +247,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const PushEnableCard(),
             if (_userNotifications.isNotEmpty) ...[
               QortSectionHeader(
                 title: 'Turnyrų pranešimai',

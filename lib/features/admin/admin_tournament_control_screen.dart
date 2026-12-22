@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/constants/match_constants.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_design_system.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -4482,6 +4483,24 @@ class _AdminTournamentControlScreenState
                           ),
                         ),
                       ),
+                      if (StageMode.of(stage) != StageMode.organizer) ...[
+                        const SizedBox(height: 12),
+                        _buildStageField(
+                          label: "Per kiek laiko patvirtinti rezultatą",
+                          help: QortFormHelpTexts.stageConfirmTime,
+                          child: _buildDropdown(
+                            "Patvirtinimo laikas",
+                            StageMode.confirmTimeLabel(stage),
+                            [...MatchConstants.confirmMinutesOptions.values],
+                            (v) => setState(
+                              () => _stages[realIdx]['confirm_minutes'] =
+                                  MatchConstants.confirmMinutesOptions.entries
+                                      .firstWhere((o) => o.value == v)
+                                      .key,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       const QortFieldHelpLabel(
                         label: "Etapo Terminai (Tęstiniams turnyrams)",

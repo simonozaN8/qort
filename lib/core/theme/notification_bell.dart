@@ -24,11 +24,36 @@ class NotificationBell extends StatefulWidget {
 class _NotificationBellState extends State<NotificationBell> {
   int _unreadCount = 0;
   bool _isLoading = false;
+  RealtimeChannel? _channel;
 
   @override
   void initState() {
     super.initState();
     _loadCount();
+    final myId = Supabase.instance.client.auth.currentUser?.id;
+    if (myId == null) return;
+    // Naujas pranešimas (pvz. reikia patvirtinti rezultatą) matomas iškart.
+    _channel = Supabase.instance.client
+        .channel('user_notifications:$myId')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'user_notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: myId,
+          ),
+          callback: (_) => _loadCount(),
+        )
+        .subscribe();
+  }
+
+  @override
+  void dispose() {
+    final channel = _channel;
+    if (channel != null) Supabase.instance.client.removeChannel(channel);
+    super.dispose();
   }
 
   Future<void> _loadCount() async {

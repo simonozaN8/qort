@@ -302,7 +302,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   Future<void> _runBackgroundMaintenance(String tId) async {
     final sw = Stopwatch()..start();
     try {
-      await _checkAutoConfirmations(tId);
       await MatchAutoActivateService.processForTournament(tId);
       await TournamentEngine.reconcileBracketAdvances(tId);
       debugPrint(
@@ -1149,40 +1148,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     }
   }
 
-  Future<void> _checkAutoConfirmations(String tId) async {
-    try {
-      final now = DateTime.now().toUtc();
-      final pendingMatches = await Supabase.instance.client
-          .from('matches')
-          .select()
-          .eq('tournament_id', tId)
-          .eq('status', 'played_waiting')
-          .limit(QueryLimits.autoCompleteMatches);
-
-      for (var m in pendingMatches) {
-        final match = Map<String, dynamic>.from(m as Map);
-        DateTime? enteredAt;
-        if (match['submitted_at'] != null) {
-          enteredAt = DateTime.parse(match['submitted_at'].toString()).toUtc();
-        } else {
-          final details = match['match_details'];
-          if (details is Map && details['score_entered_at'] != null) {
-            enteredAt =
-                DateTime.parse(details['score_entered_at'].toString()).toUtc();
-          } else if (match['updated_at'] != null) {
-            enteredAt = DateTime.parse(match['updated_at'].toString()).toUtc();
-          }
-        }
-        if (enteredAt == null) continue;
-
-        final diff = now.difference(enteredAt);
-        if (diff >= MatchConstants.scoreConfirmationTimeout) {
-          await _finalizeMatch(match, MatchConstants.autoConfirmCompletionNote);
-        }
-      }
-    } catch (_) {}
-  }
-
   String _findName(dynamic userId) {
     if (userId == null) return "---";
     final cleanId = userId.toString().trim();
@@ -1232,7 +1197,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
           })
           .eq('id', match['id'])
           .inFilter('status', resultOpenStatuses)
-          .select('id');
+          .select();
       _loadAllData();
       if (saved.isEmpty) {
         _showError('Šio mačo rezultatas jau įvestas.');
@@ -1240,9 +1205,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              "Rezultatas pateiktas! Laukite varžovo patvirtinimo.",
+              "Rezultatas pateiktas! ${MatchConstants.waitingNotice(saved.first)}",
             ),
             backgroundColor: Colors.blue,
           ),
@@ -1810,7 +1775,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                         }
                         _loadAllData();
                       } catch (e) {
-                        _showError('Nepavyko pateikti skundo: $e');
+                        _showError(
+                          'Nepavyko pateikti skundo: '
+                          '${e is PostgrestException ? e.message : e}',
+                        );
                       }
                     },
                     onMatchesActivated: _loadAllData,

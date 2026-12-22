@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:sporto_projektas/core/push/push_client.dart';
+
 import 'edit_profile_content.dart';
 import 'privacy_settings_content.dart';
 import 'sports_settings_content.dart';
@@ -66,6 +68,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     if (confirm != true) return;
 
     try {
+      await PushClient.disable();
       await Supabase.instance.client.auth.signOut();
       if (!mounted) return;
       Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
