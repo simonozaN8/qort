@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/constants/query_limits.dart';
 import '../../core/utils/datetime_utils.dart';
+import 'tournament_draw.dart';
 import 'tournament_placement.dart';
 import 'tournament_swiss.dart';
 
@@ -104,8 +105,10 @@ class TournamentEngine {
     SupabaseClient client,
     String tournamentId,
     Map stage,
-    List<dynamic> participants,
-  ) {
+    List<dynamic> participants, {
+    List<DrawSeed>? seeds,
+    Set<String> played = const {},
+  }) {
     final format = stage['format']?.toString();
     final id = stage['id'].toString();
     if (isRoundRobinFormat(format)) {
@@ -122,7 +125,12 @@ class TournamentEngine {
       client,
       tournamentId,
       id,
-      participants,
+      seeds ??
+          [
+            for (final p in participants)
+              if (p['user_id'] != null) DrawSeed(p['user_id'].toString()),
+          ],
+      played: played,
       isQualification: (format ?? '').contains('Kvalifikacija'),
     );
   }
@@ -500,7 +508,8 @@ class TournamentEngine {
     SupabaseClient client,
     String tournamentId,
     String stageId,
-    List<dynamic> participants, {
+    List<DrawSeed> participants, {
+    Set<String> played = const {},
     bool isQualification = false,
   }) async {
     if (participants.isEmpty) return;
@@ -523,14 +532,13 @@ class TournamentEngine {
     }
 
     if (isQualification) {
-      participants.shuffle();
       List<Map<String, dynamic>> matchesToInsert = [];
       int matchNum = 1;
-      for (int i = 0; i < participants.length; i += 2) {
-        String? p1 = participants[i]['user_id'];
-        String? p2 = (i + 1 < participants.length)
-            ? participants[i + 1]['user_id']
-            : null;
+      for (final (p1, p2) in drawPairs(
+        participants,
+        (participants.length + 1) ~/ 2,
+        played: played,
+      )) {
         String status = p2 == null ? 'completed' : 'pending';
         matchesToInsert.add({
           'tournament_id': tournamentId,
@@ -557,29 +565,16 @@ class TournamentEngine {
     while (totalPlayers < participants.length) {
       totalPlayers *= 2;
     }
-    final drawn = List<dynamic>.from(participants)..shuffle();
     final half = totalPlayers ~/ 2;
-    final firstSlots = drawn.take(half).toList();
-    final secondSlots = <dynamic>[
-      ...drawn.skip(half),
-      ...List.filled(totalPlayers - drawn.length, null),
-    ]..shuffle();
+    final pairs = drawPairs(participants, half, played: played);
     List<Map<String, dynamic>> matchesToInsert = [];
     int matchNum = 1;
     int currentRoundMatches = half;
 
     for (int i = 0; i < currentRoundMatches; i++) {
-      String? p1 = firstSlots[i]['user_id'];
-      String? p2 = secondSlots[i]?['user_id'];
-      String status = 'pending';
-      String? winnerId;
-      if (p1 == null && p2 != null) {
-        status = 'completed';
-        winnerId = p2;
-      } else if (p2 == null && p1 != null) {
-        status = 'completed';
-        winnerId = p1;
-      }
+      final (p1, p2) = pairs[i];
+      final status = p2 == null ? 'completed' : 'pending';
+      final winnerId = p2 == null ? p1 : null;
 
       matchesToInsert.add({
         'tournament_id': tournamentId,
@@ -896,13 +891,19 @@ class TournamentEngine {
     }
 
     final waiting = <String>{};
-    final draws = <(Map, List<dynamic>)>[];
+    // Tikslas ir jo dalyviai pagal etapą, iš kurio atėjo.
+    final draws = <(Map, Map<String, List<dynamic>>)>[];
     var configChanged = false;
     incoming.forEach((id, list) {
       final target = byId(id)!;
       final feeders = _feedersOf(id, stages);
       if (feeders.length < 2) {
-        draws.add((target, list));
+        draws.add((
+          target,
+          {
+            sourceStageId: [for (final p in list) p['user_id']],
+          },
+        ));
         return;
       }
       final entrants = {
@@ -918,12 +919,10 @@ class TournamentEngine {
       }
       draws.add((
         target,
-        [
-          for (final uid in {
-            for (final f in feeders) ...(entrants[f['id']] as List),
-          })
-            {'user_id': uid},
-        ],
+        {
+          for (final f in feeders)
+            f['id'].toString(): entrants[f['id']] as List,
+        },
       ));
     });
 
@@ -937,16 +936,99 @@ class TournamentEngine {
         throw Exception('perduoti dalyvius gali tik organizatorius');
       }
     }
-    for (final (target, players) in draws) {
+    if (draws.isEmpty) return waiting.toList();
+    final matches = await _fetchAll('matches', tournamentId);
+    for (final (target, sources) in draws) {
       await client
           .from('matches')
           .delete()
           .eq('tournament_id', tournamentId)
           .eq('stage', target['id'] as String);
-      if (players.isEmpty) continue;
-      await _drawStage(client, tournamentId, target, players);
+      final seeds = _drawSeeds(sources, stages, matches);
+      if (seeds.isEmpty) continue;
+      await _drawStage(
+        client,
+        tournamentId,
+        target,
+        [
+          for (final s in seeds) {'user_id': s.id},
+        ],
+        seeds: seeds,
+        played: {
+          for (final m in matches)
+            if (m['stage'] != target['id'] &&
+                m['status'] == 'completed' &&
+                m['player1_id'] != null &&
+                m['player2_id'] != null)
+              swissPairKey('${m['player1_id']}', '${m['player2_id']}'),
+        },
+      );
     }
     return waiting.toList();
+  }
+
+  /// Kaip dalyviai pasirodė etapuose, iš kurių ateina: [sources] — etapo id ir
+  /// jo perduoti dalyviai nuo geriausio (grupių — kiekvienoje atskirai).
+  static List<DrawSeed> _drawSeeds(
+    Map<String, List<dynamic>> sources,
+    List<Map> stages,
+    List<Map<String, dynamic>> matches,
+  ) {
+    final groups = <String, Set<String>>{};
+    final results = <(String, String), List<double>>{};
+    for (final m in matches) {
+      final stageId = m['stage']?.toString();
+      if (!sources.containsKey(stageId)) continue;
+      final ids = [?m['player1_id'], ?m['player2_id']];
+      for (final id in ids.cast<String>()) {
+        if (m['group_name'] != null) {
+          (groups[id] ??= {}).add('$stageId|${m['group_name']}');
+        }
+        if (m['status'] == 'completed' && ids.length == 2) {
+          final winner = m['winner_id'];
+          (results[(stageId!, id)] ??= [])
+              .add(winner == null ? 0.5 : (winner == id ? 1 : 0));
+        }
+      }
+    }
+
+    final seeds = <String, DrawSeed>{};
+    sources.forEach((stageId, ids) {
+      final stage = stages.firstWhere((s) => s['id'] == stageId);
+      final ladder = isLadderFormat(stage['format']?.toString());
+      // Papildomas etapas, į kurį pateko neprasimušę iš kito šaltinio.
+      final tier = stages
+          .where((s) =>
+              s['id'] != stageId &&
+              sources.containsKey(s['id']) &&
+              (s['advance_to'] == stageId || s['drop_to'] == stageId))
+          .length;
+      final taken = <String, int>{};
+      for (final id in ids.map((id) => id.toString())) {
+        final group = ladder
+            ? ''
+            : (groups[id] ?? const <String>{})
+                .where((g) => g.startsWith('$stageId|'))
+                .firstOrNull;
+        // Atkrintamosios vietų nenustato — visi perduotieji lygūs.
+        final position = group == null ? 0 : taken[group] ?? 0;
+        if (group != null) taken[group] = position + 1;
+        final won = results[(stageId, id)] ?? const <double>[];
+        seeds.putIfAbsent(
+          id,
+          () => DrawSeed(
+            id,
+            tier: tier,
+            position: position,
+            winShare: won.isEmpty
+                ? 0
+                : won.reduce((a, b) => a + b) / won.length,
+            groups: groups[id] ?? const {},
+          ),
+        );
+      }
+    });
+    return seeds.values.toList();
   }
 
   /// Pakartotinai perduodant etapo poros sudaromos iš naujo, todėl jau
