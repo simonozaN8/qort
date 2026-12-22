@@ -19,16 +19,22 @@ import '../../core/services/event_lifecycle_service.dart';
 import '../../core/services/event_sponsor_service.dart';
 import '../../core/services/pricing_tier_service.dart';
 import '../../core/services/tournament_registration_service.dart';
+import '../../core/services/tournament_reminder_service.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/utils/tournament_stage_order.dart';
 import '../../core/widgets/pricing_tier_display.dart' show formatPricingTierDate;
 import 'package:intl/intl.dart';
+import '../tournament/match_score_dialog.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
 import 'organizer_overview.dart';
+import 'organizer_matches_view.dart';
 import 'organizer_overview_view.dart';
+import 'organizer_participants_view.dart';
+import 'dispute_resolution_dialog.dart';
+import 'match_schedule_dialog.dart';
 import 'tournament_finish_screen.dart';
 import 'tournament_composer_share_sheet.dart';
 import 'tournament_composer_preview.dart';
@@ -67,10 +73,21 @@ class _AdminTournamentControlScreenState
 
   List<String> _tournamentDivisions = [];
   static const _nowTab = 'DABAR';
-  List<String> _tabs = [_nowTab, "BENDRA INFO"];
+  static const _matchesTab = 'MAČAI';
+  static const _participantsTab = 'DALYVIAI';
+  static const _fixedTabs = [
+    _nowTab,
+    _matchesTab,
+    _participantsTab,
+    "BENDRA INFO",
+  ];
+  List<String> _tabs = [..._fixedTabs];
   String _selectedTab = _nowTab;
 
-  bool _isParticipantsExpanded = false;
+  MatchFilter _matchFilter = MatchFilter.open;
+  ParticipantFilter _participantFilter = ParticipantFilter.all;
+  String? _participantDivision;
+  bool _loadedOnce = false;
   final Map<String, String> _orphanGroupByUserId = {};
   File? _pendingCoverFile;
   Uint8List? _pendingCoverBytes;
@@ -803,7 +820,7 @@ class _AdminTournamentControlScreenState
         }
       }
 
-      _tabs = [_nowTab, "BENDRA INFO"];
+      _tabs = [..._fixedTabs];
       if (_tournamentDivisions.isNotEmpty) {
         _tabs.addAll(_tournamentDivisions);
       } else {
@@ -940,6 +957,7 @@ class _AdminTournamentControlScreenState
           _globalInjuries = tempGlobalInjuries;
           _existingMatches = mData;
           _eventSponsors = sponsors;
+          _loadedOnce = true;
           _isLoading = false;
         });
       }
@@ -1199,7 +1217,8 @@ class _AdminTournamentControlScreenState
     );
   }
 
-  void _goToMatches() {
+  /// Žaidėjų matomas turnyro puslapis.
+  void _openPublicPage() {
     var updatedTournament = Map<String, dynamic>.from(widget.tournament);
     updatedTournament['stages_config'] = _stages;
     updatedTournament['venue_type'] = _venueType;
@@ -1214,6 +1233,22 @@ class _AdminTournamentControlScreenState
       ),
     ).then((_) => _loadData());
   }
+
+  void _openMatches(MatchFilter filter) => setState(() {
+        _selectedTab = _matchesTab;
+        _matchFilter = filter;
+      });
+
+  void _openParticipants(ParticipantFilter filter, {String? division}) =>
+      setState(() {
+        _selectedTab = _participantsTab;
+        _participantFilter = filter;
+        _participantDivision = division;
+      });
+
+  String get _venueLabel => _venueType == "Kitas (įrašyti savo...)"
+      ? (_customVenueCtrl.text.isEmpty ? "Aikštelė" : _customVenueCtrl.text)
+      : _venueType;
 
   Future<void> _saveSettings() async {
     setState(() => _isLoading = true);
@@ -1457,11 +1492,7 @@ class _AdminTournamentControlScreenState
           matches: divMatches,
           participants: divParticipants,
           stages: divStages,
-          venueType: _venueType == "Kitas (įrašyti savo...)"
-              ? (_customVenueCtrl.text.isEmpty
-                    ? "Aikštelė"
-                    : _customVenueCtrl.text)
-              : _venueType,
+          venueType: _venueLabel,
         ),
       ),
     ).then((_) => _loadData());
@@ -1710,246 +1741,167 @@ class _AdminTournamentControlScreenState
     }
   }
 
-  void _resolveDisputeDialog(Map<String, dynamic> match) {
-    TextEditingController s1Ctrl = TextEditingController();
-    TextEditingController s2Ctrl = TextEditingController();
-
-    String p1Name = "Žaidėjas 1";
-    String p2Name = "Žaidėjas 2";
-    for (var p in _participants) {
-      if (p['user_id'] == match['player1_id']) {
-        p1Name = p['team_name'] ?? p1Name;
-      }
-      if (p['user_id'] == match['player2_id']) {
-        p2Name = p['team_name'] ?? p2Name;
-      }
+  Future<void> _resolveDisputeDialog(Map<String, dynamic> match) async {
+    final choice = await showDisputeResolutionDialog(
+      context,
+      match: match,
+      nameOf: _participantDisplayName,
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case DisputeChoice.keep:
+        final details = match['match_details'];
+        await _saveMatchResult(
+          match,
+          (
+            p1: int.parse(match['score_p1'].toString()),
+            p2: int.parse(match['score_p2'].toString()),
+            sets: (details is Map ? details['score_str']?.toString() : null) ??
+                '',
+          ),
+          note: 'Admin dispute resolution',
+        );
+      case DisputeChoice.change:
+        await _enterMatchResult(match, note: 'Admin dispute resolution');
+      case null:
+        break;
     }
+  }
 
-    final disputeReason = match['dispute_reason']?.toString().trim() ?? '';
-    final disputeById = match['dispute_by_user_id']?.toString();
-    final disputeByName = disputeById != null
-        ? _participantDisplayName(disputeById)
-        : 'Nežinomas žaidėjas';
-    final disputeAtRaw = match['dispute_created_at']?.toString();
-    String disputeAtLabel = '';
-    if (disputeAtRaw != null && disputeAtRaw.isNotEmpty) {
-      final dt = DateTime.tryParse(disputeAtRaw);
-      if (dt != null) {
-        disputeAtLabel = DateFormat('yyyy-MM-dd HH:mm').format(dt.toLocal());
+  Future<void> _enterMatchResult(
+    Map<String, dynamic> match, {
+    String note = 'Admin override',
+  }) async {
+    final score = await showMatchScoreDialog(
+      context,
+      p1Name: _participantDisplayName(match['player1_id']),
+      p2Name: _participantDisplayName(match['player2_id']),
+      isAdminOverride: true,
+    );
+    if (score == null || !mounted) return;
+    await _saveMatchResult(match, score, note: note);
+  }
+
+  Future<void> _saveMatchResult(
+    Map<String, dynamic> match,
+    MatchScore score, {
+    required String note,
+  }) async {
+    setState(() => _isLoading = true);
+    try {
+      final result = await TournamentEngine.finalizeMatchAndAdvance(
+        matchId: match['id'].toString(),
+        scoreP1: score.p1,
+        scoreP2: score.p2,
+        completionNote: note,
+        scoreStr:
+            score.sets.isEmpty ? '${score.p1}:${score.p2}' : score.sets,
+        adminOverride: true,
+      );
+      if (!mounted) return;
+      if (result['success'] != true) {
+        _showError(result['message']?.toString() ?? 'Nepavyko išsaugoti');
+        setState(() => _isLoading = false);
+        return;
       }
+      if (result['next_stage_outdated'] == true) {
+        _showError(
+          'Rezultatas pataisytas, bet kitas etapas jau sudarytas pagal senąjį. '
+          'Jei pasikeitė patekę dalyviai, perduokite juos iš naujo.',
+        );
+      } else {
+        _showSuccess(
+          result['stage_transition_ready'] == true
+              ? 'Rezultatas išsaugotas. Etapas baigtas: perduokite dalyvius '
+                  'toliau lange „Dabar“.'
+              : 'Rezultatas išsaugotas',
+        );
+      }
+      _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      _showError("Klaida: $e");
+      setState(() => _isLoading = false);
     }
+  }
 
-    showDialog(
+  Future<void> _scheduleMatch(Map<String, dynamic> match) async {
+    final changes = await showMatchScheduleDialog(
+      context,
+      match: match,
+      nameOf: _participantDisplayName,
+      venueType: _venueLabel,
+    );
+    if (changes == null || !mounted) return;
+    setState(() => _isLoading = true);
+    try {
+      await Supabase.instance.client
+          .from('matches')
+          .update(changes)
+          .eq('id', match['id']);
+      _showSuccess('Laikas išsaugotas');
+      _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Klaida: $e');
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _sendReminders({
+    List<Map<String, dynamic>> matches = const [],
+    List<Map<String, dynamic>> unpaid = const [],
+  }) async {
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: Row(
-          children: [
-            const Icon(LucideIcons.shieldAlert, color: Colors.red),
-            const SizedBox(width: 10),
-            Text(
-              "SPRĘSTI GINČĄ",
-              style: GoogleFonts.bebasNeue(color: Colors.red, fontSize: 24),
-            ),
-          ],
+        backgroundColor: ctx.qortPalette.surface,
+        title: Text(
+          'Siųsti priminimą?',
+          style: TextStyle(color: ctx.qortPalette.textPrimary, fontSize: 18),
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (disputeReason.isNotEmpty) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            LucideIcons.messageSquare,
-                            color: Colors.red,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              disputeByName,
-                              style: const TextStyle(
-                                color: QortColors.textPrimary,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          if (disputeAtLabel.isNotEmpty)
-                            Text(
-                              disputeAtLabel,
-                              style: const TextStyle(
-                                color: QortColors.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        disputeReason,
-                        style: const TextStyle(
-                          color: QortColors.textPrimary,
-                          fontSize: 13,
-                          height: 1.45,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
-              const Text(
-                "Įveskite galutinį, teisingą rezultatą. Tai uždarys mačą.",
-                style: TextStyle(color: QortColors.textSecondary, fontSize: 12),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Text(
-                      p1Name,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const Text(" VS ", style: TextStyle(color: QortColors.textSecondary)),
-                  Expanded(
-                    child: Text(
-                      p2Name,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 15),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 50,
-                    child: TextField(
-                      controller: s1Ctrl,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: QortColors.textPrimary, fontSize: 20),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.black45,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10),
-                    child: Text(
-                      ":",
-                      style: TextStyle(color: QortColors.textSecondary, fontSize: 20),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 50,
-                    child: TextField(
-                      controller: s2Ctrl,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: QortColors.textPrimary, fontSize: 20),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.black45,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+        content: Text(
+          unpaid.isEmpty
+              ? '${matches.length == 1 ? _matchLabel(matches.first) : 'Mačų: ${matches.length}.'}\n\n'
+                  'Žaidėjai gaus asmeninį pranešimą programėlėje. Jei laukiama '
+                  'patvirtinimo, jį gaus tik tas, kuris turi patvirtinti.'
+              : '${unpaid.length == 1 ? _participantDisplayName(unpaid.first['user_id']) : 'Dalyvių: ${unpaid.length}.'}\n\n'
+                  'Pranešimas programėlėje primins, kad starto mokestis dar '
+                  'nesumokėtas.',
+          style: TextStyle(color: ctx.qortPalette.textSecondary),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text("Atšaukti", style: TextStyle(color: QortColors.textSecondary)),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Atšaukti'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () async {
-              final s1 = int.tryParse(s1Ctrl.text);
-              final s2 = int.tryParse(s2Ctrl.text);
-              if (s1 == null || s2 == null) {
-                _showError('Įveskite abiejų žaidėjų rezultatą');
-                return;
-              }
-
-              Navigator.pop(ctx);
-              setState(() => _isLoading = true);
-              try {
-                final result = await TournamentEngine.finalizeMatchAndAdvance(
-                  matchId: match['id'].toString(),
-                  scoreP1: s1,
-                  scoreP2: s2,
-                  completionNote: 'Admin dispute resolution',
-                  scoreStr: '$s1:$s2 (Admin išspręsta)',
-                  adminOverride: true,
-                );
-
-                if (result['success'] != true) {
-                  _showError(
-                    result['message']?.toString() ?? 'Nepavyko išspręsti',
-                  );
-                  setState(() => _isLoading = false);
-                  return;
-                }
-
-                _showSuccess("Ginčas išspręstas!");
-                if (result['stage_transition_ready'] == true) {
-                  _showSuccess(
-                    'Etapas baigtas. Perduokite dalyvius toliau lange „Dabar“.',
-                  );
-                }
-                _loadData();
-              } catch (e) {
-                _showError("Klaida: $e");
-                setState(() => _isLoading = false);
-              }
-            },
-            child: const Text(
-              "PATVIRTINTI GINČO BAIGTĮ",
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Siųsti'),
           ),
         ],
       ),
     );
+    if (ok != true || !mounted) return;
+    try {
+      final (:notified, :skipped) = await TournamentReminderService.send(
+        tournamentId: widget.tournament['id'].toString(),
+        matchIds: [for (final m in matches) m['id'].toString()],
+        participantIds: [for (final p in unpaid) p['id'].toString()],
+      );
+      if (!mounted) return;
+      final skippedText =
+          skipped == 0 ? '' : ' Neseniai priminta, todėl praleista: $skipped.';
+      if (notified == 0) {
+        _showInfo(
+          skipped == 0 ? 'Nėra kam priminti.' : skippedText.trim(),
+        );
+      } else {
+        _showSuccess('Priminimų išsiųsta: $notified.$skippedText');
+      }
+    } catch (e) {
+      if (mounted) _showError('Nepavyko išsiųsti: $e');
+    }
   }
 
   String _qualifierSubtitle(dynamic q) => q['position'] != null
@@ -2266,12 +2218,18 @@ class _AdminTournamentControlScreenState
           ),
         ],
       ),
-      body: _isLoading
+      // Dažniausiai naudojami langai atnaujinant lieka vietoje: išlieka
+      // paieška, filtrai ir slinktis.
+      body: _isLoading &&
+              !(_loadedOnce &&
+                  const {_nowTab, _matchesTab, _participantsTab}
+                      .contains(_selectedTab))
           ? const Center(
               child: CircularProgressIndicator(color: Color(0xFFD946EF)),
             )
           : Column(
               children: [
+                if (_isLoading) const LinearProgressIndicator(minHeight: 2),
                 Container(
                   height: 60,
                   decoration: BoxDecoration(
@@ -2315,17 +2273,24 @@ class _AdminTournamentControlScreenState
                 ),
 
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      20,
-                      20,
-                      24 + MediaQuery.of(context).padding.bottom + 48,
-                    ),
+                  child: AbsorbPointer(
+                    absorbing: _isLoading,
                     child: switch (_selectedTab) {
-                      _nowTab => _buildOverview(),
-                      "BENDRA INFO" => _buildBendraInfo(),
-                      _ => _buildDivisionView(_selectedTab),
+                      _matchesTab => _buildMatches(),
+                      _participantsTab => _buildParticipants(),
+                      _ => SingleChildScrollView(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            20,
+                            20,
+                            24 + MediaQuery.of(context).padding.bottom + 48,
+                          ),
+                          child: switch (_selectedTab) {
+                            _nowTab => _buildOverview(),
+                            "BENDRA INFO" => _buildBendraInfo(),
+                            _ => _buildDivisionView(_selectedTab),
+                          },
+                        ),
                     },
                   ),
                 ),
@@ -3922,19 +3887,61 @@ class _AdminTournamentControlScreenState
     );
   }
 
+  bool get _hasFee => _pricingTiers.isEmpty
+      ? ((widget.tournament['entry_fee'] as num?) ?? 0) > 0
+      : _pricingTiers.any((t) => t.price > 0);
+
+  OrganizerOverview _overviewAt(DateTime now) => OrganizerOverview.of(
+        closed: _isClosed,
+        stages: _stages,
+        matches: List<Map<String, dynamic>>.from(_existingMatches),
+        participants: List<Map<String, dynamic>>.from(_participants),
+        divisions: _tournamentDivisions,
+        hasFee: _hasFee,
+        now: now,
+      );
+
+  Widget _buildMatches() {
+    final now = DateTime.now();
+    return OrganizerMatchesView(
+      overview: _overviewAt(now),
+      matches: List<Map<String, dynamic>>.from(_existingMatches),
+      stages: _stages,
+      nameOf: _participantDisplayName,
+      venueType: _venueLabel,
+      now: now,
+      closed: _isClosed,
+      filter: _matchFilter,
+      onFilter: (f) => setState(() => _matchFilter = f),
+      onResult: _enterMatchResult,
+      onSchedule: _scheduleMatch,
+      onDispute: _resolveDisputeDialog,
+      onRemind: (matches) => _sendReminders(matches: matches),
+    );
+  }
+
+  Widget _buildParticipants() => OrganizerParticipantsView(
+        overview: _overviewAt(DateTime.now()),
+        participants: List<Map<String, dynamic>>.from(_participants),
+        matches: List<Map<String, dynamic>>.from(_existingMatches),
+        divisions: _tournamentDivisions,
+        injuredIds: {
+          for (final e in _globalInjuries.entries)
+            if (e.value) e.key,
+        },
+        hasFee: _hasFee,
+        closed: _isClosed,
+        filter: _participantFilter,
+        onFilter: (f) => setState(() => _participantFilter = f),
+        initialDivision: _participantDivision,
+        onAction: _handleParticipantAction,
+        onRemindPayment: (unpaid) => _sendReminders(unpaid: unpaid),
+        onDivisions: _chooseDivisions,
+      );
+
   Widget _buildOverview() {
     final now = DateTime.now();
-    final overview = OrganizerOverview.of(
-      closed: _isClosed,
-      stages: _stages,
-      matches: List<Map<String, dynamic>>.from(_existingMatches),
-      participants: List<Map<String, dynamic>>.from(_participants),
-      divisions: _tournamentDivisions,
-      hasFee: _pricingTiers.isEmpty
-          ? ((widget.tournament['entry_fee'] as num?) ?? 0) > 0
-          : _pricingTiers.any((t) => t.price > 0),
-      now: now,
-    );
+    final overview = _overviewAt(now);
     return OrganizerOverviewView(
       tournamentName: widget.tournament['name']?.toString() ?? 'Turnyras',
       overview: overview,
@@ -3963,8 +3970,10 @@ class _AdminTournamentControlScreenState
         });
       case OrganizerStep.createMatches:
         _confirmGenerate();
-      case OrganizerStep.playMatches || OrganizerStep.closed:
-        _goToMatches();
+      case OrganizerStep.playMatches:
+        _openMatches(MatchFilter.open);
+      case OrganizerStep.closed:
+        _openMatches(MatchFilter.all);
       case OrganizerStep.nextRound:
         _startNextSwissRound(stage!.id, stage.swissUnfinished);
       case OrganizerStep.passOn:
@@ -4006,130 +4015,43 @@ class _AdminTournamentControlScreenState
     if (ok == true && mounted) await _generateGroups();
   }
 
-  Future<void> _onOverviewAlert(
-    OrganizerAlert alert,
-    OrganizerOverview overview,
-  ) async {
+  Future<void> _chooseDivisions() async {
+    final divisions = await _askMissingDivisions(generate: false);
+    if (divisions == null || divisions.isEmpty || !mounted) return;
+    setState(() => _isLoading = true);
+    try {
+      await _writeDivisions(divisions);
+      _showSuccess('Divizionai išsaugoti');
+    } catch (e) {
+      _showError('Klaida: $e');
+    }
+    _loadData();
+  }
+
+  void _onOverviewAlert(OrganizerAlert alert, OrganizerOverview overview) {
     switch (alert) {
       case OrganizerAlert.disputed:
-        if (overview.disputed.length == 1) {
-          _resolveDisputeDialog(overview.disputed.first);
-          return;
-        }
-        _showOverviewList('Ginčijami rezultatai', [
-          for (final m in overview.disputed)
-            (_matchLabel(m), () => _resolveDisputeDialog(m)),
-        ], action: 'Spręsti');
+        overview.disputed.length == 1
+            ? _resolveDisputeDialog(overview.disputed.first)
+            : _openMatches(MatchFilter.disputed);
       case OrganizerAlert.withoutDivision:
-        final divisions = await _askMissingDivisions(generate: false);
-        if (divisions == null || divisions.isEmpty || !mounted) return;
-        setState(() => _isLoading = true);
-        try {
-          await _writeDivisions(divisions);
-          _showSuccess('Divizionai išsaugoti');
-        } catch (e) {
-          _showError('Klaida: $e');
-        }
-        _loadData();
+        _chooseDivisions();
       case OrganizerAlert.unscheduled:
         _openBulkScheduler(overview.unscheduled, _participants, _stages);
       case OrganizerAlert.overdue:
-        _showOverviewList('Laikas praėjo, rezultato nėra', [
-          for (final m in overview.overdue) (_matchLabel(m), null),
-        ], openMatches: true);
+        _openMatches(MatchFilter.overdue);
       case OrganizerAlert.unconfirmed:
-        _showOverviewList('Laukia varžovo patvirtinimo', [
-          for (final m in overview.unconfirmed) (_matchLabel(m), null),
-        ], openMatches: true);
+        _openMatches(MatchFilter.unconfirmed);
       case OrganizerAlert.unpaid:
-        _showOverviewList('Nesumokėjo', [
-          for (final p in overview.unpaid)
-            (
-              p['team_name']?.toString() ?? 'Žaidėjas',
-              () => _handleParticipantAction('toggle_payment', p),
-            ),
-        ], action: 'Gauta grynais');
+        _openParticipants(ParticipantFilter.unpaid);
       case OrganizerAlert.notPlayed:
-        _showOverviewList('Dar nežaidė nė karto', [
-          for (final p in overview.notPlayed)
-            (p['team_name']?.toString() ?? 'Žaidėjas', null),
-        ]);
+        _openParticipants(ParticipantFilter.notPlayed);
     }
   }
 
-  String _matchLabel(Map<String, dynamic> m) {
-    final time = m['scheduled_time'] == null
-        ? ''
-        : '\n${DateFormat('MM-dd HH:mm').format(DateTimeUtils.fromIso(m['scheduled_time'].toString()))}';
-    return '${_participantDisplayName(m['player1_id'])} – '
-        '${_participantDisplayName(m['player2_id'])}$time';
-  }
-
-  void _showOverviewList(
-    String title,
-    List<(String, VoidCallback?)> rows, {
-    String action = '',
-    bool openMatches = false,
-  }) {
-    final p = context.qortPalette;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.surface,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.7,
-          ),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 8),
-              for (final (label, onTap) in rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          label,
-                          style: TextStyle(color: p.textPrimary, fontSize: 14),
-                        ),
-                      ),
-                      if (onTap != null)
-                        TextButton(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            onTap();
-                          },
-                          child: Text(action),
-                        ),
-                    ],
-                  ),
-                ),
-              if (openMatches)
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _goToMatches();
-                  },
-                  child: const Text('Atidaryti mačus'),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  String _matchLabel(Map<String, dynamic> m) =>
+      '${_participantDisplayName(m['player1_id'])} – '
+      '${_participantDisplayName(m['player2_id'])}';
 
   Widget _buildBendraInfo() {
     return Column(
@@ -4379,243 +4301,29 @@ class _AdminTournamentControlScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          decoration: BoxDecoration(
-            color: p.surface,
+        Material(
+          color: p.surface,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: p.border),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            side: BorderSide(color: p.border),
           ),
-          child: Column(
-            children: [
-              InkWell(
-                onTap: () => setState(
-                  () => _isParticipantsExpanded = !_isParticipantsExpanded,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              "DALYVIAI (${divParticipants.length})",
-                              style: GoogleFonts.bebasNeue(
-                                color: p.success,
-                                fontSize: 22,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                            Text(
-                              "Atvykimas, traumos ir mokėjimai",
-                              style: TextStyle(
-                                color: p.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        _isParticipantsExpanded
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
-                        color: p.textSecondary,
-                      ),
-                    ],
-                  ),
-                ),
+          child: ListTile(
+            title: Text(
+              'Dalyviai: ${divParticipants.length}',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontWeight: FontWeight.bold,
               ),
-              if (_isParticipantsExpanded)
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: 10,
-                    right: 10,
-                    bottom: 10,
-                  ),
-                  child: Column(
-                    children: divParticipants.asMap().entries.map((entry) {
-                      final participant = entry.value;
-                      final rowAlt = entry.key.isOdd;
-                      bool isGlobalInjured =
-                          _globalInjuries[participant['user_id']] == true;
-                      bool isLocalInjured = participant['is_injured'] == true;
-                      bool isCheckedIn = participant['is_checked_in'] == true;
-                      bool isPaidCash = isPaidToOrganizer(participant);
-                      bool isPaidOnline =
-                          participant['payment_status'] == 'paid_online';
-                      bool isUnpaid = isUnpaidParticipant(participant);
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: rowAlt ? p.listRowAlt : p.surface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: (isGlobalInjured || isLocalInjured)
-                                ? Colors.red.withOpacity(0.5)
-                                : p.border,
-                          ),
-                        ),
-                        child: ListTile(
-                          title: Row(
-                            children: [
-                              Text(
-                                participant['team_name'] ?? 'Dalyvis',
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              if (isCheckedIn)
-                                const Padding(
-                                  padding: EdgeInsets.only(left: 8),
-                                  child: Icon(
-                                    LucideIcons.mapPin,
-                                    color: Colors.green,
-                                    size: 14,
-                                  ),
-                                ),
-                              if (isPaidCash || isPaidOnline)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 8),
-                                  child: Icon(
-                                    LucideIcons.euro,
-                                    color: isPaidOnline
-                                        ? Colors.blue
-                                        : Colors.orange,
-                                    size: 14,
-                                  ),
-                                ),
-                              if (isUnpaid)
-                                Container(
-                                  margin: const EdgeInsets.only(left: 8),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.orange.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(
-                                      color:
-                                          Colors.orange.withValues(alpha: 0.5),
-                                    ),
-                                  ),
-                                  child: const Text(
-                                    'NEAPMOKĖTA',
-                                    style: TextStyle(
-                                      color: Colors.orange,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          subtitle: Text(
-                            (isGlobalInjured || isLocalInjured)
-                                ? "Traumuotas (W/O aktyvus)"
-                                : "Atvyko: ${isCheckedIn ? 'TAIP' : 'NE'} • Apmokėjimas: ${isPaidOnline ? 'BANKU' : (isPaidCash ? 'GRYNAIS' : (isUnpaid ? 'NEAPMOKĖTA' : '—'))}",
-                            style: TextStyle(
-                              color: (isGlobalInjured || isLocalInjured)
-                                  ? Colors.red
-                                  : p.textSecondary,
-                              fontSize: 11,
-                            ),
-                          ),
-                          trailing: PopupMenuButton<String>(
-                            icon: Icon(
-                              LucideIcons.moreVertical,
-                              color: p.textSecondary,
-                            ),
-                            color: p.surface,
-                            onSelected: (action) => _handleParticipantAction(
-                              action,
-                              participant,
-                            ),
-                            itemBuilder: (BuildContext context) =>
-                                <PopupMenuEntry<String>>[
-                                  PopupMenuItem<String>(
-                                    value: 'toggle_checkin',
-                                    child: Text(
-                                      isCheckedIn
-                                          ? 'Atšaukti Check-in'
-                                          : 'Pažymėti, kad ATVYKO',
-                                      style: TextStyle(
-                                        color: isCheckedIn
-                                            ? Colors.grey
-                                            : Colors.greenAccent,
-                                      ),
-                                    ),
-                                  ),
-                                  if (!isPaidOnline)
-                                    PopupMenuItem<String>(
-                                      value: 'toggle_payment',
-                                      child: Text(
-                                        isPaidCash
-                                            ? 'Atšaukti Grynuosius'
-                                            : 'Sumokėjo GRYNAIS',
-                                        style: TextStyle(
-                                          color: isPaidCash
-                                              ? Colors.grey
-                                              : Colors.orangeAccent,
-                                        ),
-                                      ),
-                                    ),
-                                  const PopupMenuDivider(),
-                                  const PopupMenuItem<String>(
-                                    value: 'replace',
-                                    child: Text(
-                                      'Pakeisti kitu žaidėju',
-                                      style: TextStyle(color: QortColors.textPrimary),
-                                    ),
-                                  ),
-                                  if (!hasMatches)
-                                    const PopupMenuItem<String>(
-                                      value: 'delete',
-                                      child: Text(
-                                        'Ištrinti dalyvį',
-                                        style: TextStyle(
-                                          color: Colors.redAccent,
-                                        ),
-                                      ),
-                                    ),
-                                  if (!isLocalInjured)
-                                    const PopupMenuItem<String>(
-                                      value: 'wo',
-                                      child: Text(
-                                        'Uždėti Traumą (W/O)',
-                                        style: TextStyle(
-                                          color: Colors.redAccent,
-                                        ),
-                                      ),
-                                    ),
-                                  if (isLocalInjured)
-                                    const PopupMenuItem<String>(
-                                      value: 'undo_wo',
-                                      child: Text(
-                                        'Atšaukti Traumą (Undo W/O)',
-                                        style: TextStyle(color: Colors.green),
-                                      ),
-                                    ),
-                                ],
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-            ],
+            ),
+            subtitle: Text(
+              'Atvykimas, mokėjimai ir traumos',
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
+            trailing: Icon(LucideIcons.chevronRight, color: p.textSecondary),
+            onTap: () => _openParticipants(
+              ParticipantFilter.all,
+              division: division,
+            ),
           ),
         ),
         const SizedBox(height: 30),
@@ -5308,7 +5016,7 @@ class _AdminTournamentControlScreenState
             "PERŽIŪRĖTI REZULTATUS",
             LucideIcons.trophy,
             Colors.green,
-            _goToMatches,
+            _openPublicPage,
           ),
 
           // --- NAUJAS UŽDARYMO MYGTUKAS ---
@@ -5583,189 +5291,29 @@ class _BulkScheduleScreenState extends State<BulkScheduleScreen> {
     setState(() => _isLoading = false);
   }
 
-  void _showEditDialog(Map<String, dynamic> match, int index) {
-    DateTime? selectedDate = match['scheduled_time'] != null
-        ? DateTimeUtils.fromIso(match['scheduled_time'].toString())
-        : null;
-    TimeOfDay? selectedTime = selectedDate != null
-        ? TimeOfDay.fromDateTime(selectedDate)
-        : null;
-    TextEditingController locationCtrl = TextEditingController(
-      text: match['location_name']?.toString() ?? '',
+  Future<void> _showEditDialog(Map<String, dynamic> match, int index) async {
+    final changes = await showMatchScheduleDialog(
+      context,
+      match: match,
+      nameOf: (id) => _getPlayerName(id?.toString()),
+      venueType: widget.venueType,
     );
-    TextEditingController venueCtrl = TextEditingController(
-      text: match['venue_name']?.toString() ?? '',
-    );
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          return QortFormDialog.shell(
-            title: Text(
-              "Redaguoti Mačą #${match['match_num'] ?? '?'}",
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const QortHelpBanner(
-                    title: 'Tvarkaraščio planavimas',
-                    bullets: QortFormHelpTexts.bulkSchedule,
-                    accentColor: Colors.blue,
-                  ),
-                  Text(
-                    "${_getPlayerName(match['player1_id'])} VS ${_getPlayerName(match['player2_id'])}",
-                    style: const TextStyle(
-                      color: Colors.orange,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 15),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      "Data",
-                      style: TextStyle(color: QortColors.textSecondary),
-                    ),
-                    subtitle: Text(
-                      selectedDate != null
-                          ? DateFormat('yyyy-MM-dd').format(selectedDate!)
-                          : "Nepasirinkta",
-                      style: const TextStyle(color: QortColors.textPrimary),
-                    ),
-                    trailing: const Icon(
-                      LucideIcons.calendar,
-                      color: Colors.blue,
-                    ),
-                    onTap: () async {
-                      final d = await showDatePicker(
-                        context: context,
-                        initialDate: selectedDate ?? DateTime.now(),
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime(2100),
-                      );
-                      if (d != null) setModalState(() => selectedDate = d);
-                    },
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      "Laikas",
-                      style: TextStyle(color: QortColors.textSecondary),
-                    ),
-                    subtitle: Text(
-                      selectedTime != null
-                          ? selectedTime!.format(context)
-                          : "Nepasirinkta",
-                      style: const TextStyle(color: QortColors.textPrimary),
-                    ),
-                    trailing: const Icon(LucideIcons.clock, color: Colors.blue),
-                    onTap: () async {
-                      final t = await showTimePicker(
-                        context: context,
-                        initialTime: selectedTime ?? TimeOfDay.now(),
-                      );
-                      if (t != null) setModalState(() => selectedTime = t);
-                    },
-                  ),
-                  TextField(
-                    controller: locationCtrl,
-                    style: const TextStyle(color: QortColors.textPrimary),
-                    decoration: const InputDecoration(
-                      labelText: "Arena / Aikštynas",
-                      labelStyle: TextStyle(color: QortColors.textSecondary),
-                      enabledBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: QortColors.border),
-                      ),
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: Colors.purpleAccent),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: venueCtrl,
-                    style: const TextStyle(color: QortColors.textPrimary),
-                    decoration: InputDecoration(
-                      labelText: widget.venueType,
-                      labelStyle: const TextStyle(color: QortColors.textSecondary),
-                      enabledBorder: const UnderlineInputBorder(
-                        borderSide: BorderSide(color: QortColors.border),
-                      ),
-                      focusedBorder: const UnderlineInputBorder(
-                        borderSide: BorderSide(color: Colors.orange),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              QortFormDialog.cancelButton(ctx),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
-                child: const Text(
-                  "IŠSAUGOTI",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                onPressed: () async {
-                  String? isoTime;
-                  if (selectedDate != null && selectedTime != null) {
-                    isoTime = DateTimeUtils.toIsoUtc(
-                      DateTime(
-                        selectedDate!.year,
-                        selectedDate!.month,
-                        selectedDate!.day,
-                        selectedTime!.hour,
-                        selectedTime!.minute,
-                      ),
-                    );
-                  }
-                  setState(() => _isLoading = true);
-                  Navigator.pop(ctx);
-                  try {
-                    await Supabase.instance.client
-                        .from('matches')
-                        .update({
-                          'scheduled_time': isoTime,
-                          'location_name': locationCtrl.text.trim(),
-                          'venue_name': venueCtrl.text.trim(),
-                        })
-                        .eq('id', match['id']);
-                    setState(() {
-                      _localMatches[index]['scheduled_time'] = isoTime;
-                      _localMatches[index]['location_name'] = locationCtrl.text
-                          .trim();
-                      _localMatches[index]['venue_name'] = venueCtrl.text
-                          .trim();
-                      _isLoading = false;
-                    });
-                  } catch (e) {
-                    setState(() => _isLoading = false);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text("Klaida: $e"),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                    }
-                  }
-                },
-              ),
-            ],
-          );
-        },
-      ),
-    );
+    if (changes == null || !mounted) return;
+    setState(() => _isLoading = true);
+    try {
+      await Supabase.instance.client
+          .from('matches')
+          .update(changes)
+          .eq('id', match['id']);
+      if (!mounted) return;
+      _localMatches[index].addAll(changes);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Klaida: $e"), backgroundColor: Colors.red),
+      );
+    }
+    setState(() => _isLoading = false);
   }
 
   @override

@@ -72,7 +72,7 @@ class OrganizerOverview {
     required this.step,
     required this.stage,
     required this.stages,
-    required this.openMatches,
+    required this.open,
     required this.totalMatches,
     required this.participants,
     required this.disputed,
@@ -161,7 +161,7 @@ class OrganizerOverview {
       step: step,
       stage: current,
       stages: progress,
-      openMatches: open.length,
+      open: open,
       totalMatches: real.length,
       participants: participants.length,
       disputed: [
@@ -219,7 +219,10 @@ class OrganizerOverview {
   /// Etapas, kuriam skirtas [step], jei jis skirtas vienam etapui.
   final StageProgress? stage;
   final List<StageProgress> stages;
-  final int openMatches;
+
+  /// Abu varžovai žinomi, rezultato nėra ir etapas dar neperduotas toliau.
+  final List<Map<String, dynamic>> open;
+  int get openMatches => open.length;
   final int totalMatches;
   final int participants;
 

@@ -12,6 +12,7 @@ import '../../core/utils/sport_icons.dart';
 import '../../core/widgets/qort_live_scaffold.dart';
 import '../../core/widgets/qort_section_header.dart';
 import '../admin/admin_tournament_control_screen.dart';
+import '../tournament/tournament_detail_screen.dart';
 import '../profile/user_model.dart';
 import '../teams/team_model.dart';
 
@@ -150,7 +151,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   /// Bendras pranešimų skaičius
   int get _totalCount => _teamInvitations.length + _userNotifications.length;
 
-  Future<void> _openDisputeNotification(Map<String, dynamic> notif) async {
+  /// Ginčas atidaro organizatoriaus pultą, kiti pranešimai — turnyro mačus.
+  Future<void> _openTournamentNotification(Map<String, dynamic> notif) async {
     try {
       final supabase = Supabase.instance.client;
       final payload = notif['payload'];
@@ -180,14 +182,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => AdminTournamentControlScreen(
-            tournament: Map<String, dynamic>.from(tRow as Map),
-          ),
+          builder: (_) => notif['type'] == 'match_dispute'
+              ? AdminTournamentControlScreen(
+                  tournament: Map<String, dynamic>.from(tRow as Map),
+                )
+              : TournamentDetailScreen(
+                  tournament: Map<String, dynamic>.from(tRow as Map),
+                  initialTabIndex: 3,
+                ),
         ),
       );
       _loadAll();
     } catch (e) {
-      debugPrint('Klaida atidarant ginčą: $e');
+      debugPrint('Klaida atidarant pranešimą: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -299,13 +306,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       createdAt = DateTime.tryParse(createdRaw);
     }
     final isDispute = notif['type']?.toString() == 'match_dispute';
+    final payload = notif['payload'];
+    final opensTournament = payload is Map && payload['tournament_id'] != null;
+    final color = isDispute ? Colors.red : const Color(0xFF3B82F6);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: isDispute ? () => _openDisputeNotification(notif) : null,
+          onTap: opensTournament
+              ? () => _openTournamentNotification(notif)
+              : null,
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.all(16),
@@ -323,14 +335,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: Colors.red.withOpacity(0.15),
+                        color: color.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(
                         isDispute
                             ? LucideIcons.shieldAlert
                             : LucideIcons.bell,
-                        color: Colors.red,
+                        color: color,
                         size: 18,
                       ),
                     ),
@@ -359,7 +371,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         ],
                       ),
                     ),
-                    if (isDispute)
+                    if (opensTournament)
                       const Icon(
                         LucideIcons.chevronRight,
                         color: QortColors.textSecondary,
