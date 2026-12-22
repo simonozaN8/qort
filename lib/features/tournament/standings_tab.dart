@@ -168,6 +168,11 @@ class _StandingsTabState extends State<StandingsTab> {
         if (m['status'] != 'completed') continue;
 
         String? wId = m['winner_id'];
+        // Šveicariškoje sistemoje praleidęs ratą gauna taškus už pergalę.
+        if (p2 == null && wId != null && wId == p1) {
+          playerStats[p1]?['points'] += winPts;
+          continue;
+        }
         if (p1 == null ||
             p2 == null ||
             !playerStats.containsKey(p1) ||
@@ -177,6 +182,11 @@ class _StandingsTabState extends State<StandingsTab> {
 
         int s1 = int.tryParse(m['score_p1']?.toString() ?? '0') ?? 0;
         int s2 = int.tryParse(m['score_p2']?.toString() ?? '0') ?? 0;
+
+        // Neatvykusiajam „taškai už pralaimėjimą“ neskiriami.
+        final details = m['match_details'];
+        final lossPoints =
+            details is Map && details['walkover'] == true ? 0 : lossPts;
 
         playerStats[p1]!['played'] += 1;
         playerStats[p2]!['played'] += 1;
@@ -189,12 +199,12 @@ class _StandingsTabState extends State<StandingsTab> {
           playerStats[p1]!['won'] += 1;
           playerStats[p1]!['points'] += winPts;
           playerStats[p2]!['lost'] += 1;
-          playerStats[p2]!['points'] += lossPts;
+          playerStats[p2]!['points'] += lossPoints;
         } else if (wId == p2) {
           playerStats[p2]!['won'] += 1;
           playerStats[p2]!['points'] += winPts;
           playerStats[p1]!['lost'] += 1;
-          playerStats[p1]!['points'] += lossPts;
+          playerStats[p1]!['points'] += lossPoints;
         } else {
           if (allowTies) {
             playerStats[p1]!['drawn'] += 1;

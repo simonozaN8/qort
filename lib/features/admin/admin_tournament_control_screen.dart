@@ -32,6 +32,8 @@ import 'tournament_composer_preview.dart';
 import '../../core/widgets/tournament_cover_color_filters.dart';
 import 'tournament_sponsor_band.dart';
 
+const _autoSwissRounds = 'Automatiškai';
+
 class AdminTournamentControlScreen extends StatefulWidget {
   final Map<String, dynamic> tournament;
   const AdminTournamentControlScreen({super.key, required this.tournament});
@@ -1217,11 +1219,27 @@ class _AdminTournamentControlScreenState
         if (finalVenueType.isEmpty) finalVenueType = "Aikštelė";
       }
 
+      // Perduotus dalyvius (`entrants`) valdo variklis — ekrano kopija gali
+      // būti senesnė.
+      final saved = await Supabase.instance.client
+          .from('tournaments')
+          .select('stages_config')
+          .eq('id', widget.tournament['id'])
+          .single();
+      final savedStages = saved['stages_config'];
+      final entrants = {
+        for (final s in savedStages is List ? savedStages : const [])
+          if (s is Map && s['entrants'] != null) s['id']: s['entrants'],
+      };
+
       await Supabase.instance.client
           .from('tournaments')
           .update({
             'stages_config': _stages.map((s) {
-              final copy = Map<String, dynamic>.from(s);
+              final copy = Map<String, dynamic>.from(s)..remove('entrants');
+              if (entrants[s['id']] != null) {
+                copy['entrants'] = entrants[s['id']];
+              }
               _normalizeStageCalendarDates(copy);
               return copy;
             }).toList(),
@@ -1251,6 +1269,52 @@ class _AdminTournamentControlScreenState
     } catch (e) {
       _showError("Klaida generuojant mačus: $e");
     }
+  }
+
+  /// Šveicariškos sistemos ratas paprastai susidaro pats, užbaigus visus
+  /// mačus; čia organizatorius nebelaukia nesužaistų.
+  Future<void> _startNextSwissRound(String stageId, int unfinished) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text(
+          'Sudaryti kitą ratą?',
+          style: TextStyle(color: QortColors.textPrimary, fontSize: 18),
+        ),
+        content: Text(
+          unfinished == 0
+              ? 'Poros bus sudarytos pagal dabartinę lentelę.'
+              : 'Dar nesužaista mačų: $unfinished. Juos bus galima sužaisti '
+                  'ir vėliau, bet poros bus sudarytos pagal dabartinę lentelę.',
+          style: const TextStyle(color: QortColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Atšaukti'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sudaryti'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _isLoading = true);
+    try {
+      final started = await TournamentEngine.advanceSwissRounds(
+        widget.tournament['id'].toString(),
+        forceStageId: stageId,
+      );
+      started
+          ? _showSuccess('Kitas ratas sudarytas')
+          : _showError('Naujo rato sudaryti nepavyko');
+    } catch (e) {
+      _showError('Klaida: $e');
+    }
+    _loadData();
   }
 
   Future<void> _resetMatches() async {
@@ -1732,8 +1796,12 @@ class _AdminTournamentControlScreenState
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () async {
-              int s1 = int.tryParse(s1Ctrl.text) ?? 0;
-              int s2 = int.tryParse(s2Ctrl.text) ?? 0;
+              final s1 = int.tryParse(s1Ctrl.text);
+              final s2 = int.tryParse(s2Ctrl.text);
+              if (s1 == null || s2 == null) {
+                _showError('Įveskite abiejų žaidėjų rezultatą');
+                return;
+              }
 
               Navigator.pop(ctx);
               setState(() => _isLoading = true);
@@ -1920,7 +1988,8 @@ class _AdminTournamentControlScreenState
                           setState(() => _isLoading = true);
 
                           try {
-                            await TournamentEngine.transitionToPlayoffs(
+                            final waiting =
+                                await TournamentEngine.transitionToPlayoffs(
                               widget.tournament['id'].toString(),
                               stageId,
                               qualified,
@@ -1930,7 +1999,11 @@ class _AdminTournamentControlScreenState
                               widget.tournament['id'].toString(),
                             );
                             _showSuccess(
-                              "Sekantys etapai sėkmingai sugeneruoti!",
+                              waiting.isEmpty
+                                  ? "Sekantys etapai sėkmingai sugeneruoti!"
+                                  : "Dalyviai perduoti. Poros bus sudarytos, "
+                                      "kai dalyvius perduos ir: "
+                                      "${waiting.join(', ')}.",
                             );
                           } catch (e) {
                             _showError(
@@ -4566,6 +4639,23 @@ class _AdminTournamentControlScreenState
                             ),
                           ),
                         ),
+                        if (format.contains("Swiss")) ...[
+                          const SizedBox(height: 12),
+                          _buildStageField(
+                            label: "Kiek ratų žaisti?",
+                            help: QortFormHelpTexts.stageSwissRounds,
+                            child: _buildDropdown(
+                              "Ratai",
+                              stage['swiss_rounds']?.toString() ??
+                                  _autoSwissRounds,
+                              [_autoSwissRounds, "2", "3", "4", "5", "6", "7"],
+                              (v) => setState(
+                                () => _stages[realIdx]['swiss_rounds'] =
+                                    int.tryParse(v!),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         _buildStageField(
                           label: "Kiek žaidėjų išeina į kitą etapą iš grupės?",
@@ -4922,22 +5012,51 @@ class _AdminTournamentControlScreenState
               bool hasRouting =
                   stage['advance_to'] != 'none' || stage['drop_to'] != 'none';
 
-              if (hasActiveMatches && hasRouting) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 15),
-                  child: _btn(
-                    "BAIGTI: ${stage['name']} -> PERDUOTI TOLIAU",
-                    LucideIcons.gitMerge,
-                    Colors.orange,
-                    () => _showPlayoffPreviewDialog(
-                      stage['id'].toString(),
-                      stage['name']?.toString() ?? 'Etapas',
+              // Kitas etapas jau turi dalyvių iš kito šaltinio ir laukia šio,
+              // net jei jame mačų nebuvo.
+              final awaited = divStages.any((t) =>
+                  t['entrants'] is Map &&
+                  !(t['entrants'] as Map).containsKey(stage['id']) &&
+                  (stage['advance_to'] == t['id'] ||
+                      stage['drop_to'] == t['id']));
+              final swiss = TournamentEngine.swissGroupsWithRoundsLeft(
+                stage,
+                List<Map<String, dynamic>>.from(_existingMatches),
+                List<Map<String, dynamic>>.from(_participants),
+              );
+
+              return Column(
+                children: [
+                  if (swiss.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 15),
+                      child: _btn(
+                        "${stage['name']}: KITAS RATAS "
+                        "(dabar ${swiss.first.round} iš ${swiss.first.total})",
+                        LucideIcons.shuffle,
+                        Colors.blueAccent,
+                        () => _startNextSwissRound(
+                          stage['id'].toString(),
+                          swiss.fold(0, (n, g) => n + g.unfinished),
+                        ),
+                      ),
                     ),
-                    on: true,
-                  ),
-                );
-              }
-              return const SizedBox();
+                  if ((hasActiveMatches || awaited) && hasRouting)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 15),
+                      child: _btn(
+                        "BAIGTI: ${stage['name']} -> PERDUOTI TOLIAU",
+                        LucideIcons.gitMerge,
+                        Colors.orange,
+                        () => _showPlayoffPreviewDialog(
+                          stage['id'].toString(),
+                          stage['name']?.toString() ?? 'Etapas',
+                        ),
+                        on: true,
+                      ),
+                    ),
+                ],
+              );
             }),
 
           _btn(
@@ -6612,6 +6731,24 @@ class _AddStageWizardSheetState extends State<_AddStageWizardSheet> {
             onChanged: (v) =>
                 setState(() => _draft['group_count'] = int.parse(v!)),
           ),
+          if (_format.contains('Swiss')) ...[
+            const SizedBox(height: 28),
+            Text(
+              'Kiek ratų žaisti?',
+              style: GoogleFonts.bebasNeue(
+                color: QortDesignSystem.textSecondary,
+                fontSize: 13,
+                letterSpacing: 1,
+              ),
+            ),
+            const SizedBox(height: 10),
+            _wizardDropdown(
+              value: _draft['swiss_rounds']?.toString() ?? _autoSwissRounds,
+              items: const [_autoSwissRounds, '2', '3', '4', '5', '6', '7'],
+              onChanged: (v) =>
+                  setState(() => _draft['swiss_rounds'] = int.tryParse(v!)),
+            ),
+          ],
           const SizedBox(height: 28),
           Text(
             'Kiek žaidėjų išeina į kitą etapą iš grupės?',

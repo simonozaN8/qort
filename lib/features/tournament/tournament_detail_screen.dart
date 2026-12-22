@@ -1520,6 +1520,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         scoreP1: s1,
         scoreP2: s2,
       );
+      if (result['next_stage_outdated'] == true) {
+        _showError(
+          'Rezultatas pataisytas, bet kitas etapas jau sudarytas pagal senąjį. '
+          'Jei pasikeitė patekę dalyviai, perduokite juos iš naujo.',
+        );
+      }
       if (result['stage_transition_ready'] == true) {
         await _showTransitionPreviewDialog(
           Map<String, dynamic>.from(result['transition_info'] as Map? ?? {}),
@@ -1765,7 +1771,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     }
 
     try {
-      await TournamentEngine.transitionToPlayoffs(
+      final waiting = await TournamentEngine.transitionToPlayoffs(
         tournamentId,
         stageId,
         qualified,
@@ -1773,8 +1779,13 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Poros sudėliotos! Playoff / paguoda paruošta.'),
+        SnackBar(
+          content: Text(
+            waiting.isEmpty
+                ? 'Poros sudėliotos! Playoff / paguoda paruošta.'
+                : 'Dalyviai perduoti. Poros bus sudarytos, kai dalyvius '
+                    'perduos ir: ${waiting.join(', ')}.',
+          ),
           backgroundColor: Colors.green,
         ),
       );

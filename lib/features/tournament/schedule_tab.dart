@@ -483,6 +483,11 @@ class _ScheduleTabState extends State<ScheduleTab> {
       stageLabel += " - ${match['group_name'].toString().toUpperCase()}";
     }
 
+    if ((stageObj?['format']?.toString() ?? '').contains('Swiss') &&
+        match['round'] != null) {
+      stageLabel += " - ${match['round']} RATAS";
+    }
+
     // IŠMANUSIS RAUNDŲ PAVADINIMAS
     if (isKnockout && match['round'] != null) {
       int r = int.tryParse(match['round'].toString()) ?? 1;

@@ -203,7 +203,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }) async {
     setState(() => _isLoading = true);
     try {
-      String? wId = isNoScore
+      String? wId = isNoScore || totalS1 == totalS2
           ? null
           : ((totalS1 > totalS2) ? match['player1_id'] : match['player2_id']);
 
