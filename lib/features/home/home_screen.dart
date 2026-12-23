@@ -8,6 +8,7 @@ import '../../core/constants/match_constants.dart';
 import '../../core/services/match_dispute_service.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/utils/lt_plural.dart';
+import '../../core/utils/match_deadline.dart';
 import '../../core/widgets/match_dispute_dialog.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette.dart';
@@ -17,7 +18,8 @@ import '../../core/services/open_events_service.dart';
 import '../../core/services/user_stats_service.dart';
 import 'home_discover_section.dart';
 import 'home_live_widgets.dart';
-import 'home_proposal_dialog.dart';
+import 'match_invite_card.dart';
+import 'match_invite_sheet.dart';
 import '../profile/user_model.dart';
 import '../tournament/stage_mode.dart';
 import '../../core/push/push_enable_card.dart';
@@ -700,50 +702,6 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _acceptTimeProposal(Map<String, dynamic> m) async {
-    try {
-      await Supabase.instance.client
-          .from('matches')
-          .update({
-            'match_date': m['proposed_date'],
-            'location': m['proposed_location'],
-            'is_proposal_active': false,
-            'proposed_date': null,
-            'status': 'active',
-          })
-          .eq('id', m['id']);
-      await Supabase.instance.client.from('match_chat').insert({
-        'match_id': m['id'],
-        'user_id': _currentUserId,
-        'content': "✅ Sutiko su pasiūlytu laiku! Iki pasimatymo korte.",
-      });
-      _loadDashboardData();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Laikas patvirtintas!"),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _rejectTimeProposal(Map<String, dynamic> m) async {
-    try {
-      await Supabase.instance.client
-          .from('matches')
-          .update({'is_proposal_active': false, 'proposed_date': null})
-          .eq('id', m['id']);
-      await Supabase.instance.client.from('match_chat').insert({
-        'match_id': m['id'],
-        'user_id': _currentUserId,
-        'content': "❌ Netinka pasiūlytas laikas. Derinkime kitą.",
-      });
-      _loadDashboardData();
-    } catch (_) {}
-  }
-
   @override
   Widget build(BuildContext context) {
     switch (widget.currentMode) {
@@ -787,19 +745,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 8),
                 ..._incomingProposals.map((m) {
                   if (m['card_type'] == 'time_proposal') {
-                    String pDate = DateFormat(
-                      'MM-dd HH:mm',
-                    ).format(DateTimeUtils.fromIso(m['proposed_date'].toString()));
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: _incomingActionCard(
-                        context: context,
-                        from: m['opponent_name'],
-                        details:
-                            "Siūlo laiką: $pDate @ ${m['proposed_location'] ?? 'Nenurodyta'} (${m['tournament_name']})",
-                        onAccept: () => _acceptTimeProposal(m),
-                        onReject: () => _rejectTimeProposal(m),
-                      ),
+                      child: _inviteCard(m),
                     );
                   } else {
                     return Padding(
@@ -829,7 +777,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 ..._confirmedMatches.map((m) {
-                  String timeStr = "Laukia laiko";
+                  String timeStr = m['stage'] == 'ladder' &&
+                          m['status'] == 'pending'
+                      ? 'Laukiama, kol varžovas priims iššūkį'
+                      : 'Laiką paskirs organizatorius';
                   DateTime? actualDate;
                   String? rawTime = m['scheduled_time'] ?? m['match_date'];
                   if (rawTime != null) {
@@ -1200,14 +1151,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  '+20 XP',
-                  style: TextStyle(
-                    color: Colors.green.shade300,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -1260,39 +1203,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showMultiInviteDialog(BuildContext context, List<dynamic> matches) {
-    HomeProposalDialog.show(
-      context: context,
-      matches: matches,
-      currentUserId: _currentUserId!,
-      onSubmitted: () {
-        if (mounted) {
-          setState(() => _isLoading = true);
-          _loadDashboardData();
-        }
-      },
-    );
+  void _reload() {
+    if (!mounted) return;
+    setState(() => _isLoading = true);
+    _loadDashboardData();
+  }
+
+  Widget _inviteCard(Map<String, dynamic> invite) => MatchInviteCard(
+        key: ValueKey('${invite['match_id']} ${invite['proposed_date']}'),
+        invite: invite,
+        onChanged: _reload,
+      );
+
+  /// Išsiųstas ir dar galiojantis savo kvietimas.
+  static String? _waitingSince(dynamic m) {
+    final proposed = DateTime.tryParse('${m['proposed_date']}');
+    return m['is_proposal_active'] == true &&
+            proposed != null &&
+            proposed.isAfter(DateTime.now())
+        ? m['proposed_date'].toString()
+        : null;
   }
 
   Widget _multiInviteCard(
     BuildContext context,
     List<dynamic> unscheduledMatches,
   ) {
-    int waitingForOthers = 0;
-    int actionNeeded = 0;
-    List<dynamic> actionableMatches = [];
-
-    for (var m in unscheduledMatches) {
-      if (m['is_proposal_active'] == true &&
-          m['proposer_id'] == _currentUserId) {
-        waitingForOthers++;
-      } else {
-        actionNeeded++;
-        actionableMatches.add(m);
-      }
-    }
-
-    if (actionNeeded == 0 && waitingForOthers == 0) return const SizedBox();
+    final waitingForOthers =
+        unscheduledMatches.where((m) => _waitingSince(m) != null).length;
+    final actionNeeded = unscheduledMatches.length - waitingForOthers;
+    final deadlines = [
+      for (final m in unscheduledMatches)
+        if (m['deadline'] case final DateTime d) d,
+    ]..sort();
 
     final p = context.qortPalette;
 
@@ -1325,45 +1268,61 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  Text(
-                    '+10 XP',
-                    style: TextStyle(
-                      color: Colors.orange.shade300,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  if (actionNeeded > 0)
+                    Text(
+                      '+10 XP',
+                      style: TextStyle(
+                        color: Colors.orange.shade300,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 6),
               Text(
-                actionNeeded > 0
-                    ? 'Pasirinkite varžovus ir siūlykite laiką.'
-                    : 'Laukiama atsakymo iš $waitingForOthers varžovų.',
+                [
+                  if (deadlines.isNotEmpty) '${deadlineLabel(deadlines.first)}.',
+                  if (actionNeeded > 0)
+                    'Pasirinkite varžovus, laiką ir aikštelę.',
+                  if (waitingForOthers > 0)
+                    'Laukiama atsakymų: $waitingForOthers.',
+                ].join(' '),
                 style: TextStyle(
                   color: p.textSecondary,
                   fontSize: 12,
                 ),
               ),
-              if (actionNeeded > 0) ...[
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showMultiInviteDialog(
-                      context,
-                      actionableMatches,
-                    ),
-                    icon: const Icon(LucideIcons.send, size: 14),
-                    label: const Text('Siūlyti laiką'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.orange,
-                      side: const BorderSide(color: Colors.orange),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => MatchInviteSheet.show(
+                    context,
+                    matches: [
+                      for (final m in unscheduledMatches)
+                        {
+                          'id': m['id'],
+                          'opponent_name': m['opponent_name'],
+                          if (m['tournament_id'] != null)
+                            'tournament_name': m['tournament_name'],
+                          'deadline': m['deadline'],
+                          'waiting_since': _waitingSince(m),
+                        },
+                    ],
+                    onSent: _reload,
+                  ),
+                  icon: const Icon(LucideIcons.send, size: 14),
+                  label: Text(
+                    actionNeeded > 0 ? 'Kviesti žaisti' : 'Keisti kvietimą',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.orange,
+                    side: const BorderSide(color: Colors.orange),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -1530,21 +1489,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _sectionTitle("GAUTI KVIETIMAI"),
           const SizedBox(height: 10),
           ...pendingSparring.map((m) {
-            String pDate = m['proposed_date'] != null
-                ? DateFormat(
-                    'MM-dd HH:mm',
-                  ).format(DateTimeUtils.fromIso(m['proposed_date'].toString()))
-                : "Nenurodyta";
             return Padding(
               padding: const EdgeInsets.only(bottom: 15),
-              child: _incomingActionCard(
-                context: context,
-                from: m['opponent_name'],
-                details:
-                    "Kviečia į draugišką mačą!\nLaikas: $pDate\nVieta: ${m['proposed_location'] ?? 'Nenurodyta'}",
-                onAccept: () => _acceptTimeProposal(m),
-                onReject: () => _rejectTimeProposal(m),
-              ),
+              child: _inviteCard(m),
             );
           }),
           const SizedBox(height: 20),

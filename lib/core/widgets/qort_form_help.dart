@@ -110,7 +110,8 @@ class QortFormHelpTexts {
   static const stageStartDate =
       'Etapo pradžia. Nebūtina, praverčia ilgam turnyrui.';
   static const stageEndDate =
-      'Etapo pabaiga. Artėjant jai pultas primins apie nesužaistus mačus. '
+      'Paskutinė diena sužaisti etapo mačus. Dalyviai ją mato ir gauna '
+      'priminimą likus 3 dienoms ir 1 dienai. '
       'Piramidę ši data užbaigia.';
   static const stageGroupCount =
       'Į kiek grupių padalinti dalyvius. Paskirstoma atsitiktinai ir po lygiai. Jei dalyvių per mažai, grupių bus mažiau, kad niekas neliktų vienas.';

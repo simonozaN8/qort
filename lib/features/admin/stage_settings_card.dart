@@ -239,6 +239,11 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
           onChanged: (v) => _set('scheduling_type', v.label),
         ),
       ),
+      StageField(
+        label: 'Iki kada sužaisti?',
+        help: QortFormHelpTexts.stageEndDate,
+        child: _date('end_date', 'Iki turnyro pabaigos'),
+      ),
       const SizedBox(height: 8),
       Align(
         alignment: Alignment.centerLeft,
@@ -265,6 +270,12 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
     ];
   }
 
+  Widget _date(String key, String empty) => OutlinedButton.icon(
+        onPressed: () => widget.onPickDate(key),
+        icon: const Icon(LucideIcons.calendar, size: 16),
+        label: Text(DateTimeUtils.formatDateOnly(stage[key], fallback: empty)),
+      );
+
   Widget _target(String link) {
     final advance = link == 'advance_to';
     final own = stage['id'].toString();
@@ -285,17 +296,6 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
   }
 
   List<Widget> _moreSettings(StageKind? kind) {
-    Widget date(String key, String empty) => Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () => widget.onPickDate(key),
-            icon: const Icon(LucideIcons.calendar, size: 16),
-            label: Text(
-              stage[key] == null
-                  ? empty
-                  : DateTimeUtils.formatDateOnly(stage[key], fallback: empty),
-            ),
-          ),
-        );
     Widget points(String label, String help, String key, int fallback) =>
         StageField(
           label: label,
@@ -309,16 +309,9 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
         );
     return [
       StageField(
-        label: 'Kada vyksta?',
-        help: '${QortFormHelpTexts.stageStartDate}\n\n'
-            '${QortFormHelpTexts.stageEndDate}',
-        child: Row(
-          children: [
-            date('start_date', 'Pradžia'),
-            const SizedBox(width: 10),
-            date('end_date', 'Pabaiga'),
-          ],
-        ),
+        label: 'Kada prasideda?',
+        help: QortFormHelpTexts.stageStartDate,
+        child: _date('start_date', 'Nenurodyta'),
       ),
       if (StageMode.of(stage) != StageMode.organizer)
         StageField(

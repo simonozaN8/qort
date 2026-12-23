@@ -1,9 +1,58 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../features/tournament/stage_mode.dart';
 import '../constants/query_limits.dart';
+import '../utils/match_deadline.dart';
 import 'match_auto_complete_service.dart';
 import 'match_auto_activate_service.dart';
+import 'match_proposal_service.dart';
 import 'user_profile_loader.dart';
+
+/// Kurioje pagrindinio ekrano dalyje rodomas mačas.
+enum HomeMatchPlace { confirmed, challenge, unscheduled, hidden }
+
+HomeMatchPlace homeMatchPlace(Map m, String userId, {DateTime? now}) {
+  final status = m['status']?.toString() ?? 'pending';
+  if (status == 'played_waiting') return HomeMatchPlace.confirmed;
+  if (!const {'pending', 'scheduled', 'active'}.contains(status)) {
+    return HomeMatchPlace.hidden;
+  }
+  final tournament = m['tournaments'];
+  if (tournament is Map &&
+      (tournament['finished_at'] != null ||
+          const {'finished', 'cancelled', 'archived'}
+              .contains(tournament['status']))) {
+    return HomeMatchPlace.hidden;
+  }
+  if (m['scheduled_time'] != null || m['match_date'] != null) {
+    return HomeMatchPlace.confirmed;
+  }
+  final details = m['match_details'];
+  final isBlitz = details is Map && details['lobby_id'] != null;
+  if (isBlitz || m['player1_id'] == null || m['player2_id'] == null) {
+    return status == 'pending'
+        ? HomeMatchPlace.hidden
+        : HomeMatchPlace.confirmed;
+  }
+  if (m['stage'] == 'ladder' && status == 'pending') {
+    return m['player2_id'] == userId
+        ? HomeMatchPlace.challenge
+        : HomeMatchPlace.confirmed;
+  }
+  final stages = tournament is Map ? tournament['stages_config'] : null;
+  if (StageMode.ofMatch(m, stages is List ? stages : const []) ==
+      StageMode.organizer) {
+    return HomeMatchPlace.confirmed;
+  }
+  final proposed = DateTime.tryParse('${m['proposed_date']}');
+  final invited = m['is_proposal_active'] == true &&
+      proposed != null &&
+      proposed.isAfter(now ?? DateTime.now());
+  // Varžovo kvietimas rodomas atskira kortele.
+  if (invited && m['proposer_id'] != userId) return HomeMatchPlace.hidden;
+  return HomeMatchPlace.unscheduled;
+}
 
 class HomeDashboardData {
   final List<dynamic> allMatches;
@@ -95,6 +144,15 @@ class HomeDashboardService {
 
   static SupabaseClient get _client => Supabase.instance.client;
 
+  static Future<List<Map<String, dynamic>>> _invites() async {
+    try {
+      return await MatchProposalService.mine();
+    } catch (e) {
+      debugPrint('Kvietimai nepasiekiami: $e');
+      return const [];
+    }
+  }
+
   static Future<HomeDashboardData> load(String userId) async {
     final myTourneysRes = await _client
         .from('tournament_participants')
@@ -107,7 +165,8 @@ class HomeDashboardService {
 
     final myMatchesRes = await _client
         .from('matches')
-        .select('*, tournaments(name, format, stages_config)')
+        .select('*, tournaments(name, format, stages_config, '
+            'end_date, status, finished_at)')
         .or('player1_id.eq.$userId,player2_id.eq.$userId')
         .order('created_at', ascending: false)
         .limit(QueryLimits.homeMatches);
@@ -126,73 +185,38 @@ class HomeDashboardService {
         await UserProfileLoader.loadDisplayNames(opponentIds.toList());
 
     final confirmed = <dynamic>[];
-    final incoming = <dynamic>[];
+    final incoming = <dynamic>[
+      for (final invite in await _invites())
+        {...invite, 'card_type': 'time_proposal'},
+    ];
     final unscheduled = <dynamic>[];
 
     for (final m in myMatchesRes) {
       final oppId = (m['player1_id'] == userId)
           ? m['player2_id']
           : m['player1_id'];
+      final tournament = m['tournaments'];
       m['opponent_name'] = oppId != null
           ? (oppNames[oppId] ?? "Nežinomas varžovas")
           : "Laukia varžovo...";
-      m['tournament_name'] = m['tournaments']?['name'] ?? "Turnyras";
-
-      final status = m['status'] ?? 'pending';
-      final isProposal = m['is_proposal_active'] == true;
-      final hasTime =
-          m['scheduled_time'] != null || m['match_date'] != null;
-
-      var isLadder = false;
-      final tData = m['tournaments'];
-      if (tData != null) {
-        if (tData['format']?.toString().contains('Ladder') == true ||
-            tData['format']?.toString().contains('Piramidė') == true) {
-          isLadder = true;
-        }
-        if (tData['stages_config'] != null) {
-          try {
-            final stages = tData['stages_config'] is List
-                ? List.from(tData['stages_config'])
-                : [tData['stages_config']];
-            final stageConfig = stages.cast<dynamic>().firstWhere(
-              (s) => s['id'] == m['stage'],
-              orElse: () => null,
+      m['tournament_name'] = tournament?['name'] ?? "Turnyras";
+      m['deadline'] = tournament == null
+          ? null
+          : matchDeadline(
+              m,
+              stages: tournament['stages_config'],
+              tournamentEnd: tournament['end_date'],
             );
-            if (stageConfig != null &&
-                (stageConfig['format']?.toString().contains('Ladder') ==
-                        true ||
-                    stageConfig['format']?.toString().contains('Piramidė') ==
-                        true)) {
-              isLadder = true;
-            }
-          } catch (_) {}
-        }
-      }
 
-      if (status == 'active' ||
-          status == 'scheduled' ||
-          status == 'played_waiting' ||
-          (status == 'pending' && hasTime && !isProposal)) {
-        confirmed.add(m);
-      } else if (status == 'pending' && oppId != null) {
-        if (isProposal) {
-          if (m['proposer_id'] != userId) {
-            m['card_type'] = 'time_proposal';
-            incoming.add(m);
-          } else {
-            unscheduled.add(m);
-          }
-        } else if (isLadder) {
-          if (m['player2_id'] == userId) {
-            m['card_type'] = 'ladder_challenge';
-            incoming.add(m);
-          } else {
-            unscheduled.add(m);
-          }
-        } else {
+      switch (homeMatchPlace(m, userId)) {
+        case HomeMatchPlace.confirmed:
+          confirmed.add(m);
+        case HomeMatchPlace.challenge:
+          m['card_type'] = 'ladder_challenge';
+          incoming.add(m);
+        case HomeMatchPlace.unscheduled:
           unscheduled.add(m);
-        }
+        case HomeMatchPlace.hidden:
       }
     }
 

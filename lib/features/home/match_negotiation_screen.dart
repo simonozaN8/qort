@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/qort_colors.dart';
-import '../../core/theme/qort_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -9,6 +8,7 @@ import 'package:timeago/timeago.dart' as timeago;
 import '../../core/constants/query_limits.dart';
 import '../../core/services/match_proposal_service.dart';
 import '../../core/utils/datetime_utils.dart';
+import 'match_invite_sheet.dart';
 
 class MatchNegotiationScreen extends StatefulWidget {
   final Map<String, dynamic> match;
@@ -35,6 +35,7 @@ class _MatchNegotiationScreenState extends State<MatchNegotiationScreen> {
   bool _hasActiveProposal = false;
   String? _proposerId;
   DateTime? _proposedDate;
+  String? _proposedRaw;
   String? _proposedLocation;
 
   int _messageCount = 0;
@@ -72,7 +73,8 @@ class _MatchNegotiationScreenState extends State<MatchNegotiationScreen> {
       setState(() {
         _hasActiveProposal = matchData['is_proposal_active'] ?? false;
         _proposerId = matchData['proposer_id'];
-        if (matchData['proposed_date'] != null) {
+        _proposedRaw = matchData['proposed_date']?.toString();
+        if (_proposedRaw != null) {
           _proposedDate = DateTimeUtils.fromIso(matchData['proposed_date'].toString());
         }
         _proposedLocation = matchData['proposed_location'];
@@ -122,180 +124,40 @@ class _MatchNegotiationScreenState extends State<MatchNegotiationScreen> {
     }
   }
 
-  Future<void> _submitProposal(DateTime dt, String loc) async {
+  Future<void> _answer(bool accept) async {
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      await MatchProposalService.submitProposal(
+      await MatchProposalService.answer(
         matchId: widget.match['id'] as String,
-        proposerId: widget.currentUserId,
-        dateTime: dt,
-        location: loc,
+        accept: accept,
+        when: _proposedRaw!,
       );
-
-      _loadData();
-      if (mounted) Navigator.pop(context); // Uždaryti modalą
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Pasiūlymas išsiųstas!"),
-          backgroundColor: Colors.blue,
-        ),
-      );
-    } catch (e) {
-      debugPrint("Error: $e");
-    }
-  }
-
-  Future<void> _acceptProposal() async {
-    if (_proposedDate == null) return;
-
-    try {
-      await MatchProposalService.acceptProposal(
-        matchId: widget.match['id'] as String,
-        userId: widget.currentUserId,
-        proposedDate: _proposedDate!,
-        proposedLocation: _proposedLocation,
-      );
-
-      if (mounted) {
+      if (!mounted) return;
+      if (accept) {
         Navigator.pop(context, true); // Grįžtam į Home ir sakom "reload"
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Mačas suderintas!"),
-            backgroundColor: Colors.green,
-          ),
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Mačas suderintas!')),
         );
+        return;
       }
     } catch (e) {
-      debugPrint("Accept error: $e");
-    }
-  }
-
-  Future<void> _rejectProposal() async {
-    try {
-      await MatchProposalService.rejectProposal(
-        matchId: widget.match['id'] as String,
-        userId: widget.currentUserId,
+      messenger.showSnackBar(
+        SnackBar(content: Text(MatchProposalService.errorText(e))),
       );
-
-      _loadData();
-    } catch (_) {}
+    }
+    _loadData();
   }
 
-  // --- MODALAS LAIKO PASIRINKIMUI ---
-  void _showProposalDialog() {
-    DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
-    TimeOfDay selectedTime = const TimeOfDay(hour: 18, minute: 0);
-    final locCtrl = TextEditingController();
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: QortColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        side: BorderSide(color: QortColors.border),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-            left: 20,
-            right: 20,
-            top: 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                "SIŪLYTI LAIKĄ",
-                style: GoogleFonts.bebasNeue(
-                  fontSize: 24,
-                  color: QortColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 15),
-              ListTile(
-                title: Text(
-                  DateFormat('yyyy-MM-dd').format(selectedDate),
-                  style: const TextStyle(color: QortColors.textPrimary),
-                ),
-                leading: const Icon(LucideIcons.calendar, color: QortColors.primary),
-                onTap: () async {
-                  final p = await showDatePicker(
-                    context: context,
-                    initialDate: selectedDate,
-                    firstDate: DateTime.now(),
-                    lastDate: DateTime(2026),
-                    builder: (context, child) => Theme(
-                      data: QortTheme.pickerTheme(context),
-                      child: child!,
-                    ),
-                  );
-                  if (p != null) setModalState(() => selectedDate = p);
-                },
-              ),
-              ListTile(
-                title: Text(
-                  selectedTime.format(context),
-                  style: const TextStyle(color: QortColors.textPrimary),
-                ),
-                leading: const Icon(LucideIcons.clock, color: QortColors.primary),
-                onTap: () async {
-                  final p = await showTimePicker(
-                    context: context,
-                    initialTime: selectedTime,
-                    builder: (context, child) => Theme(
-                      data: QortTheme.pickerTheme(context),
-                      child: child!,
-                    ),
-                  );
-                  if (p != null) setModalState(() => selectedTime = p);
-                },
-              ),
-              TextField(
-                controller: locCtrl,
-                style: const TextStyle(color: QortColors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: "Vieta",
-                  labelStyle: const TextStyle(color: QortColors.textSecondary),
-                  filled: true,
-                  fillColor: QortColors.background,
-                  prefixIcon: const Icon(
-                    LucideIcons.mapPin,
-                    color: QortColors.textSecondary,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: QortColors.border),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  minimumSize: const Size(double.infinity, 50),
-                ),
-                onPressed: () {
-                  final dt = DateTime(
-                    selectedDate.year,
-                    selectedDate.month,
-                    selectedDate.day,
-                    selectedTime.hour,
-                    selectedTime.minute,
-                  );
-                  _submitProposal(dt, locCtrl.text);
-                },
-                child: const Text(
-                  "SIŪLYTI",
-                  style: TextStyle(color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  void _showProposalDialog() => MatchInviteSheet.show(
+        context,
+        matches: [
+          {
+            'id': widget.match['id'],
+            'opponent_name': widget.match['opponent_name'] ?? 'Varžovas',
+          },
+        ],
+        onSent: _loadData,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -366,7 +228,7 @@ class _MatchNegotiationScreenState extends State<MatchNegotiationScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         ElevatedButton.icon(
-                          onPressed: _acceptProposal,
+                          onPressed: () => _answer(true),
                           icon: const Icon(LucideIcons.check, size: 16),
                           label: const Text("TINKA"),
                           style: ElevatedButton.styleFrom(
@@ -375,7 +237,7 @@ class _MatchNegotiationScreenState extends State<MatchNegotiationScreen> {
                         ),
                         const SizedBox(width: 10),
                         TextButton.icon(
-                          onPressed: _rejectProposal,
+                          onPressed: () => _answer(false),
                           icon: const Icon(
                             LucideIcons.x,
                             size: 16,

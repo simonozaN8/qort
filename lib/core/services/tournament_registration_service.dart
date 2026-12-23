@@ -52,6 +52,8 @@ class TournamentRegistrationResult {
         return 'Jau esi užsiregistravęs šiame turnyre';
       case 'team_already_registered':
         return 'Ši komanda jau užregistruota';
+      case 'not_team_member':
+        return 'Nesi šios komandos narys';
       case 'tournament_full':
         return 'Turnyras pilnas (${data['current']}/${data['max']})';
       case 'deadline_passed':
@@ -235,6 +237,7 @@ class TournamentRegistrationService {
           'p_tournament_id': tournamentId,
           'p_team_name': team.name,
           'p_division': division,
+          'p_team_id': team.id,
         },
       );
       return TournamentRegistrationResult.fromRpc(result);

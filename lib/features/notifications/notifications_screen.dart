@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../core/push/push_enable_card.dart';
+import '../../core/services/match_proposal_service.dart';
 import '../../core/services/team_name_service.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -13,6 +14,7 @@ import '../../core/utils/sport_icons.dart';
 import '../../core/widgets/qort_live_scaffold.dart';
 import '../../core/widgets/qort_section_header.dart';
 import '../admin/admin_tournament_control_screen.dart';
+import '../home/match_invite_card.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../profile/user_model.dart';
 import '../teams/team_model.dart';
@@ -36,6 +38,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _isLoading = true;
   List<TeamInvitation> _teamInvitations = [];
   List<Map<String, dynamic>> _userNotifications = [];
+  List<Map<String, dynamic>> _invites = [];
   bool _hasChanges = false;
 
   @override
@@ -85,10 +88,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         debugPrint('user_notifications nepasiekiamos: $e');
       }
 
+      var invites = <Map<String, dynamic>>[];
+      try {
+        invites = await MatchProposalService.mine();
+      } catch (e) {
+        debugPrint('Kvietimai nepasiekiami: $e');
+      }
+      // Kvietimą rodo jo kortelė su ✓ ir ✗, todėl pranešimo nekartojame.
+      final inviteIds = {for (final i in invites) i['match_id'].toString()};
+      userNotifs.removeWhere((n) =>
+          n['type'] == 'match_invite' &&
+          inviteIds.contains('${(n['payload'] as Map?)?['match_id']}'));
+
       if (mounted) {
         setState(() {
           _teamInvitations = teamInv;
           _userNotifications = userNotifs;
+          _invites = invites;
           _isLoading = false;
         });
       }
@@ -150,7 +166,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   /// Bendras pranešimų skaičius
-  int get _totalCount => _teamInvitations.length + _userNotifications.length;
+  int get _totalCount =>
+      _invites.length + _teamInvitations.length + _userNotifications.length;
 
   Future<void> _markRead(Map<String, dynamic> notif) async {
     try {
@@ -265,6 +282,29 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const PushEnableCard(),
+            if (_invites.isNotEmpty) ...[
+              QortSectionHeader(
+                title: 'Kvietimai žaisti',
+                count: _invites.length,
+                accent: accent,
+                icon: LucideIcons.calendar,
+              ),
+              const SizedBox(height: 12),
+              for (final invite in _invites)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: MatchInviteCard(
+                    key: ValueKey(
+                      '${invite['match_id']} ${invite['proposed_date']}',
+                    ),
+                    invite: invite,
+                    onChanged: () {
+                      if (mounted) _loadAll();
+                    },
+                  ),
+                ),
+              const SizedBox(height: 12),
+            ],
             if (_userNotifications.isNotEmpty) ...[
               QortSectionHeader(
                 title: 'Turnyrų pranešimai',

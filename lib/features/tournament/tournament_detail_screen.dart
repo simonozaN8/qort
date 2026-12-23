@@ -1590,6 +1590,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                     currentUserId: _currentUserId,
                     isAdmin: _isAdmin,
                     venueType: widget.tournament['venue_type'] ?? "Aikštelė",
+                    tournamentEnd: widget.tournament['end_date'],
                     onEnterScore: (m) =>
                         _showScoreDialog(m, isAdminOverride: _isAdmin),
                     onConfirmScore: (m) => _finalizeMatch(m, "Confirmed"),

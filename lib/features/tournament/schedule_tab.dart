@@ -10,6 +10,7 @@ import '../../core/constants/match_constants.dart';
 import '../../core/services/match_auto_activate_service.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
+import '../../core/utils/match_deadline.dart';
 import 'stage_mode.dart';
 
 class ScheduleTab extends StatefulWidget {
@@ -19,6 +20,9 @@ class ScheduleTab extends StatefulWidget {
   final String? currentUserId;
   final bool isAdmin;
   final String venueType;
+
+  /// Terminas etapams, kurių pabaiga nenurodyta.
+  final dynamic tournamentEnd;
   final Function(Map<String, dynamic>) onEnterScore;
   final Function(Map<String, dynamic>) onConfirmScore;
   final Function(Map<String, dynamic>) onDisputeScore;
@@ -32,6 +36,7 @@ class ScheduleTab extends StatefulWidget {
     this.currentUserId,
     this.isAdmin = false,
     this.venueType = "Aikštelė",
+    this.tournamentEnd,
     required this.onEnterScore,
     required this.onConfirmScore,
     required this.onDisputeScore,
@@ -523,7 +528,18 @@ class _ScheduleTabState extends State<ScheduleTab> {
 
     final scheduledTime = match['scheduled_time'];
     final venueName = match['venue_name'];
-    final locationName = match['location_name'];
+    final locationName = match['location_name'] ??
+        (match['location']?.toString().trim().isEmpty ?? true
+            ? null
+            : match['location']);
+    final deadline = scheduledTime == null &&
+            const {'pending', 'scheduled', 'active'}.contains(status ?? 'pending')
+        ? matchDeadline(
+            match,
+            stages: widget.stages,
+            tournamentEnd: widget.tournamentEnd,
+          )
+        : null;
 
     final mode = StageMode.ofMatch(match, widget.stages);
     final isOrganizerDriven = mode == StageMode.organizer;
@@ -684,6 +700,17 @@ class _ScheduleTabState extends State<ScheduleTab> {
               ),
             ),
 
+          if (deadline != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                deadlineLabel(deadline),
+                style: const TextStyle(
+                  color: QortColors.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(20),
             child: Row(
@@ -994,7 +1021,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
         } else {
           return const Center(
             child: Text(
-              "Suderinkite mačo laiką Tituliniame ekrane",
+              "Laiką suderinkite pagrindiniame ekrane: „Kviesti žaisti“.",
               style: TextStyle(color: Colors.orange, fontSize: 12),
             ),
           );
