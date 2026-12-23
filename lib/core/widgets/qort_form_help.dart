@@ -115,6 +115,15 @@ class QortFormHelpTexts {
       'Piramidę ši data užbaigia.';
   static const stageGroupCount =
       'Į kiek grupių padalinti dalyvius. Paskirstoma atsitiktinai ir po lygiai. Jei dalyvių per mažai, grupių bus mažiau, kad niekas neliktų vienas.';
+  static const stageRotationRounds =
+      'Kiek kartų žaidėjai gaus naują grupę. Kitas ratas prasideda pats, kai '
+      'sužaidžia visi arba baigiasi rato laikas.';
+  static const stageRotationDays =
+      'Per tiek dienų ketvertas turi susitarti dėl laiko ir sužaisti. '
+      'Nesužaistas susitikimas kitų nestabdo, jį galima sužaisti ir vėliau.';
+  static const stageRotationMinGames =
+      'Sužaidę mažiau lentelėje stovi žemiau už kitus, kad vietos nelemtų '
+      'vienas sėkmingas mačas. Viename ketverte sužaidžiami 3 mačai.';
   static const stageSwissRounds =
       'Automatiškai — tiek ratų, kad liktų vienas be pralaimėjimų (16 dalyvių — 4). Tie patys varžovai nesikartoja.';
   static const stageAdvancing =

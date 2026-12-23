@@ -1,3 +1,5 @@
+import '../../features/tournament/rotation/rotation.dart';
+
 /// Turnyro formato kodas ir reikalingas narių skaičius.
 class TournamentFormatUtils {
   TournamentFormatUtils._();
@@ -14,6 +16,8 @@ class TournamentFormatUtils {
   }
 
   static int minRosterSize(Map<String, dynamic> tournament) {
+    // Porininkai keičiasi, todėl kiekvienas registruojasi pats.
+    if (hasRotation(tournament['stages_config'])) return 1;
     final explicit =
         int.tryParse(tournament['min_roster_size']?.toString() ?? '');
     if (explicit != null && explicit > 0) return explicit;

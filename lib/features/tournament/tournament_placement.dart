@@ -4,6 +4,8 @@
 // to, kas sužaista: nenusprendus tarpusavio eilės, dalyviai dalijasi vieta, o
 // nė karto nežaidęs dalyvis vietos negauna.
 
+import 'rotation/rotation.dart';
+
 typedef _Row = Map<String, dynamic>;
 
 /// `match_details.score_str`, kai varžovas neatvyko.
@@ -15,7 +17,12 @@ class TournamentFinishPlan {
     required this.tournament,
     required this.matches,
     required this.placements,
+    this.rotation = const [],
   });
+
+  /// Besikeičiančių porų grupės ir asmeninė lentelė.
+  final List<RotationStage> rotation;
+  Iterable<RotationMeeting> get meetings => rotation.expand((s) => s.meetings);
 
   final Map<String, dynamic> tournament;
   final List<Map<String, dynamic>> matches;
@@ -139,6 +146,7 @@ List<TournamentPlacement> computePlacements({
   required List<Map<String, dynamic>> stages,
   required List<Map<String, dynamic>> participants,
   required List<Map<String, dynamic>> matches,
+  List<RotationStage> rotation = const [],
 }) {
   final divisions = {for (final s in stages) s['division']?.toString() ?? 'Visi'};
   final perDivision = divisions.length > 1 && !divisions.contains('Visi');
@@ -159,6 +167,16 @@ List<TournamentPlacement> computePlacements({
       if (walkover && p != winner) continue; // neatvyko
       played.update(p, (n) => n + 1, ifAbsent: () => 1);
       if (p == winner) won.update(p, (n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+
+  // Trys trumpi mačai su besikeičiančiu porininku prilygsta vienam mačui.
+  final rotationXp = <String, int>{};
+  for (final s in rotation) {
+    for (final r in s.table) {
+      played.update(r.userId, (n) => n, ifAbsent: () => 0);
+      rotationXp[r.userId] = (rotationXp[r.userId] ?? 0) +
+          (r.wins * 25 + (r.games - r.wins) * 10) ~/ 3;
     }
   }
 
@@ -192,7 +210,8 @@ List<TournamentPlacement> computePlacements({
       next += fresh.length;
     }
 
-    for (final bucket in _rankAll(divStages, divParticipants, matches)) {
+    for (final bucket in _rankAll(
+        divStages, divParticipants, matches, rotation)) {
       place(bucket, unplayed: ladderOnly);
     }
     place([for (final p in divParticipants) ?_id(p['user_id'])]);
@@ -206,7 +225,9 @@ List<TournamentPlacement> computePlacements({
         name: _id(p['team_name']) ?? 'Žaidėjas',
         group: division,
         place: placeOf[uid],
-        earnedXp: wins * 25 + ((played[uid] ?? 0) - wins) * 10,
+        earnedXp: wins * 25 +
+            ((played[uid] ?? 0) - wins) * 10 +
+            (rotationXp[uid] ?? 0),
       ));
     }
   }
@@ -232,6 +253,7 @@ Iterable<List<String>> _rankAll(
   List<_Row> stages,
   List<_Row> participants,
   List<_Row> matches,
+  List<RotationStage> rotation,
 ) sync* {
   final byId = {for (final s in stages) s['id']?.toString(): s};
   final targets = {
@@ -253,7 +275,7 @@ Iterable<List<String>> _rankAll(
       if (target != null) yield* walk([target]);
     }
     final standings = [
-      for (final s in level) _stageStandings(s, participants, matches),
+      for (final s in level) _stageStandings(s, participants, matches, rotation),
     ];
     for (var i = 0; standings.any((l) => i < l.length); i++) {
       yield [
@@ -286,8 +308,20 @@ List<List<String>> _stageStandings(
   _Row stage,
   List<_Row> participants,
   List<_Row> matches,
+  List<RotationStage> rotation,
 ) {
   final format = stage['format']?.toString() ?? 'Round Robin (Grupės)';
+  if (isRotatingFormat(format)) {
+    final table = rotation
+            .where((s) => s.id == stage['id']?.toString())
+            .firstOrNull
+            ?.table ??
+        const <RotationRow>[];
+    return [
+      for (final place in {for (final r in table) r.place})
+        [for (final r in table) if (r.place == place) r.userId],
+    ];
+  }
   if (_isLadder(stage)) {
     return _ladderStandings(participants);
   }

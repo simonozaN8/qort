@@ -4,8 +4,8 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/theme/qort_theme.dart';
 import '../tournament/match_plan.dart';
+import '../tournament/rotation/rotation.dart';
 import '../tournament/tournament_engine.dart';
-import '../tournament/tournament_placement.dart';
 
 String matchesLabel(int n) => switch ((n % 10, n % 100)) {
       (_, >= 11 && <= 19) || (0, _) => '$n mačų',
@@ -76,7 +76,7 @@ class MatchPlanView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lost = plan.lostResults;
-    final old = plan.replaced.where((m) => !isByeMatch(m)).length;
+    final old = plan.replacedCount;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -157,6 +157,15 @@ class _DrawCard extends StatelessWidget {
             title('Vietos piramidėje'),
             for (final l in draw.ladder)
               Text('${l.position}. ${nameOf(l.userId)}', style: primary),
+          ] else if (draw.rotating.isNotEmpty) ...[
+            title('Pirmas ratas: ${_groups(draw.rotating.length)}'),
+            Text(draw.rotating.map(nameOf).join(', '), style: primary),
+            const SizedBox(height: 8),
+            Text(
+              'Patvirtinus sistema sudarys grupes ir žaidėjams iškart praneš. '
+              'Kiti ratai prasidės patys.',
+              style: secondary,
+            ),
           ] else if (groups.isEmpty) ...[
             title('Pirmo rato poros'),
             ...pairs(),
@@ -182,6 +191,19 @@ class _DrawCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// „2 grupės po 4“, „3 grupės po 4–5“.
+String _groups(int players) {
+  final sizes = rotationGroupSizes(players);
+  final n = sizes.length;
+  final word = switch ((n % 10, n % 100)) {
+    (_, >= 11 && <= 19) || (0, _) => 'grupių',
+    (1, _) => 'grupė',
+    _ => 'grupės',
+  };
+  return '$n $word po ${sizes.last}'
+      '${sizes.first == sizes.last ? '' : '–${sizes.first}'}';
 }
 
 /// Apatinė juosta: „Maišyti iš naujo“ ir patvirtinimas.
@@ -313,6 +335,12 @@ class _MatchPlanScreenState extends State<MatchPlanScreen> {
               nameOf: (id) => names[id] ?? 'Žaidėjas',
               notices: [
                 if (_error != null) PlanNotice(_error!, danger: true),
+                if (plan.draws.any((d) => d.rotating.isNotEmpty) &&
+                    widget.participants.any((x) => x['team_id'] != null))
+                  const PlanNotice(
+                    'Dalis dalyvių registravosi komanda. Žais tik ją '
+                    'užregistravęs žmogus, kiti turi registruotis patys.',
+                  ),
                 if (absent.isNotEmpty)
                   PlanNotice(
                     'Neatvyko, bet į mačus įtraukti (${absent.length}): '

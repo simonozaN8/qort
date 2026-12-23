@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'rotation/rotation.dart';
 import 'stage_mode.dart';
 import 'tournament_engine.dart';
 import 'tournament_swiss.dart';
@@ -35,6 +36,12 @@ enum StageKind {
     'Ladder (Piramidė)',
     'Piramidė',
     'Žaidėjai patys kviečia aukščiau esančius ir laimėję užima jų vietą.',
+  ),
+  rotating(
+    'Rotating Partners (Besikeičiančios poros)',
+    'Besikeičiančios poros',
+    'Registruojamasi po vieną. Kas ratą žaidžiama naujame ketverte, kiekvienas '
+        'mačas – su kitu porininku. Taškai asmeniniai.',
   );
 
   const StageKind(this.format, this.title, this.description);
@@ -49,6 +56,7 @@ enum StageKind {
     final format = stage['format']?.toString() ?? '';
     if (TournamentEngine.isLadderFormat(format)) return ladder;
     if (TournamentEngine.isSwissFormat(format)) return swiss;
+    if (isRotatingFormat(format)) return rotating;
     if (format.contains('Double') ||
         format.contains('Americano') ||
         format.contains('Mexicano')) {
@@ -66,6 +74,9 @@ enum StageKind {
 
   /// Ar organizatorius nurodo, kiek geriausių eina toliau.
   bool get picksBest => hasTable || this == ladder;
+
+  /// Ar iš etapo ir į jį galima eiti kitais etapais.
+  bool get linkable => this != rotating;
 }
 
 /// Kurių vietų mačai žaidžiami atkrintamosiose. Raktas — įrašoma reikšmė.
@@ -163,6 +174,8 @@ class StageFlow {
           rest: n ~/ 2,
           matches: n ~/ 2,
         );
+      case StageKind.rotating:
+        return StageFlow(players: n, matches: rotationTotalGames(stage, n));
       case StageKind.knockout:
         final places = stagePlacesOf(stage);
         final all = places == stagePlaces.keys.last;
@@ -250,6 +263,12 @@ List<String> describeStage(Map stage, List<Map> stages, StageFlow flow) {
         'iš viso $matches.',
     StageKind.ladder =>
       '${known ? '$players. ' : ''}Žaidėjai patys kviečia vieni kitus.',
+    StageKind.rotating =>
+      '${known ? '$players, ' : ''}'
+          '${_count(rotationRounds(stage), 'ratas', 'ratai', 'ratų')} po '
+          '${_count(rotationDays(stage), 'dieną', 'dienas', 'dienų')}. Kas ratą '
+          'kiekvienas gauna naują ketvertą ir jame žaidžia bent 3 trumpus '
+          'mačus.',
     StageKind.qualifier =>
       known ? '$players, $matches.' : 'Kiekvienas žaidžia vieną mačą.',
     StageKind.knockout => known
@@ -275,6 +294,10 @@ List<String> describeStage(Map stage, List<Map> stages, StageFlow flow) {
           'Tik nugalėtoją' => 'Žaidžiama tik dėl 1 vietos.',
           _ => 'Žaidžiama ir dėl 3, 5 bei 7 vietos.',
         },
+      StageKind.rotating => rotationHasFinal(stage) && rotationRounds(stage) > 1
+          ? 'Paskutiniame rate geriausi keturi žaidžia finalą, kitų vietas '
+              'lemia asmeninių taškų vidurkis.'
+          : 'Vietas lemia asmeninių taškų vidurkis.',
       _ => 'Čia turnyras baigiasi, vietas lemia lentelė.',
     };
   } else {
@@ -313,6 +336,12 @@ Map<String, List<String>> stageProblems(
     final id = s['id'].toString();
     final flow = flows[id];
     final problems = <String>[];
+    if (StageKind.of(s) == StageKind.rotating &&
+        flow != null &&
+        flow.players > 0 &&
+        flow.players < 4) {
+      problems.add('Besikeičiančioms poroms reikia bent 4 dalyvių.');
+    }
     if (StageKind.of(s) != null && flow != null) {
       if (fed.contains(id) && flow.players < 2) {
         problems.add('Į šį etapą neateina bent du žaidėjai.');
@@ -357,6 +386,11 @@ enum StageTemplate {
     'Daug dalyvių, mažai laiko: visi žaidžia vienodai ratų su panašaus lygio '
         'varžovais.',
   ),
+  rotating(
+    'Besikeičiančios poros',
+    'Registruojamasi po vieną, porininkas vis kitas, o taškai asmeniniai. '
+        'Tinka tenisui, padeliui, paplūdimio tinkliniui.',
+  ),
   ladderFinal(
     'Piramidė, tada finalai',
     'Ilgam laikotarpiui: žaidėjai patys kviečia vieni kitus, pabaigoje '
@@ -387,6 +421,8 @@ class StagePreset {
     this.advancing = 2,
     this.consolation = true,
     this.mode = StageMode.players,
+    this.rounds = 3,
+    this.days = 7,
   });
 
   /// Siūlomi skaičiai pagal laukiamą dalyvių skaičių.
@@ -423,7 +459,13 @@ class StagePreset {
   final bool consolation;
   final StageMode mode;
 
+  /// Besikeičiančių porų ratai ir kiek dienų skiriama vienam.
+  final int rounds;
+  final int days;
+
   StagePreset copyWith({
+    int? rounds,
+    int? days,
     int? groups,
     int? advancing,
     bool? consolation,
@@ -435,6 +477,8 @@ class StagePreset {
         advancing: advancing ?? this.advancing,
         consolation: consolation ?? this.consolation,
         mode: mode ?? this.mode,
+        rounds: rounds ?? this.rounds,
+        days: days ?? this.days,
       );
 
   /// Etapai vienam divizionui. [idBase] turi būti unikalus divizionui.
@@ -486,6 +530,12 @@ class StagePreset {
           stage(1, 'Šveicariška sistema', StageKind.swiss)..['group_count'] = 1,
         ],
       StageTemplate.ladder => [stage(1, 'Piramidė', StageKind.ladder)],
+      StageTemplate.rotating => [
+          stage(1, 'Besikeičiančios poros', StageKind.rotating)
+            ..['rotation_rounds'] = rounds
+            ..['rotation_days'] = days
+            ..['rotation_final'] = true,
+        ],
     };
   }
 }

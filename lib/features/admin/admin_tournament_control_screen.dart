@@ -25,6 +25,9 @@ import '../../core/utils/datetime_utils.dart';
 import '../../core/utils/tournament_stage_order.dart';
 import '../../core/widgets/pricing_tier_display.dart' show formatPricingTierDate;
 import 'package:intl/intl.dart';
+import '../tournament/rotation/rotation.dart';
+import '../tournament/rotation/rotation_service.dart';
+import '../tournament/rotation/rotation_view.dart';
 import '../tournament/match_score_dialog.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/stage_setup.dart';
@@ -79,6 +82,7 @@ class _AdminTournamentControlScreenState
   String? _eventStatus;
   List<dynamic> _participants = [];
   List<dynamic> _existingMatches = [];
+  List<RotationStage> _rotation = [];
   Map<String, bool> _globalInjuries = {};
 
   List<Map<String, dynamic>> _stages = [];
@@ -323,7 +327,8 @@ class _AdminTournamentControlScreenState
           (stage['division'] == 'Visi' ||
               p['division'] == null ||
               p['division'] == stage['division']))
-      : _existingMatches.any((m) => m['stage'] == stage['id']);
+      : _existingMatches.any((m) => m['stage'] == stage['id']) ||
+          _rotation.any((s) => s.id == stage['id'].toString());
 
   bool _divisionStarted(String division) =>
       _stagesForDivision(division).any(_stageStarted);
@@ -437,7 +442,7 @@ class _AdminTournamentControlScreenState
           : [..._fixedTabs, ..._tournamentDivisions];
       if (!_tabs.contains(_selectedTab)) _selectedTab = _tabs.first;
 
-      final (pData, mData, tData) = await (
+      final (pData, mData, tData, rotation) = await (
         client
             .from('tournament_participants')
             .select()
@@ -456,6 +461,9 @@ class _AdminTournamentControlScreenState
             .eq('id', tId)
             .maybeSingle()
             .then<Map<String, dynamic>?>((row) => row, onError: (_) => null),
+        const RotationService()
+            .state(tId.toString())
+            .then<List<RotationStage>>((r) => r, onError: (_) => _rotation),
       ).wait;
 
       Map<String, bool> tempGlobalInjuries = {};
@@ -564,6 +572,7 @@ class _AdminTournamentControlScreenState
           _participants = pData;
           _globalInjuries = tempGlobalInjuries;
           _existingMatches = mData;
+          _rotation = rotation;
           _eventSponsors = sponsors;
           _loadedOnce = true;
           _isLoading = false;
@@ -1067,6 +1076,9 @@ class _AdminTournamentControlScreenState
   Future<void> _resetMatches() async {
     setState(() => _isLoading = true);
     try {
+      if (_rotation.isNotEmpty) {
+        await const RotationService().reset(widget.tournament['id'].toString());
+      }
       await Supabase.instance.client
           .from('matches')
           .delete()
@@ -3326,20 +3338,50 @@ class _AdminTournamentControlScreenState
       ? ((widget.tournament['entry_fee'] as num?) ?? 0) > 0
       : _pricingTiers.any((t) => t.price > 0);
 
-  OrganizerOverview _overviewAt(DateTime now) => OrganizerOverview.of(
+  OrganizerOverview _overviewAt(DateTime now, {bool withRotation = true}) =>
+      OrganizerOverview.of(
         closed: _isClosed,
         stages: _stages,
-        matches: List<Map<String, dynamic>>.from(_existingMatches),
+        matches: [
+          ...List<Map<String, dynamic>>.from(_existingMatches),
+          if (withRotation) ...rotationAsMatches(_rotation),
+        ],
         participants: List<Map<String, dynamic>>.from(_participants),
         divisions: _tournamentDivisions,
         hasFee: _hasFee,
         now: now,
       );
 
+  /// Grupėse kas nors pakeista: apžvalga turi rodyti naują būseną.
+  Future<void> _refreshRotation() async {
+    try {
+      final fresh = await const RotationService()
+          .state(widget.tournament['id'].toString());
+      if (mounted) setState(() => _rotation = fresh);
+    } catch (_) {}
+  }
+
   Widget _buildMatches() {
     final now = DateTime.now();
-    return OrganizerMatchesView(
-      overview: _overviewAt(now),
+    return RotationOr(
+      stages: _stages,
+      rotation: RotationView(
+        tournamentId: widget.tournament['id'].toString(),
+        stages: _stages,
+        userId: _ownId ?? Supabase.instance.client.auth.currentUser?.id,
+        organizer: true,
+        helper: _isHelper,
+        closed: _isClosed,
+        venueType: _venueLabel,
+        substitutes: {
+          for (final p in _participants)
+            if (p['user_id'] != null && p['is_injured'] != true)
+              p['user_id'].toString(): _participantDisplayName(p['user_id']),
+        },
+        onChanged: _refreshRotation,
+      ),
+      other: () => OrganizerMatchesView(
+      overview: _overviewAt(now, withRotation: false),
       matches: List<Map<String, dynamic>>.from(_existingMatches),
       stages: _stages,
       nameOf: _participantDisplayName,
@@ -3353,6 +3395,7 @@ class _AdminTournamentControlScreenState
       onDispute: _resolveDisputeDialog,
       onRemind: (matches) => _sendReminders(matches: matches),
       ownId: _ownId,
+    ),
     );
   }
 
@@ -3386,8 +3429,9 @@ class _AdminTournamentControlScreenState
       cancelled: _isCancelled,
       onStep: _onOverviewStep,
       onAlert: (alert) => _onOverviewAlert(alert, overview),
-      onSchedule: () =>
-          _openBulkScheduler(_existingMatches, _participants, _stages),
+      onSchedule: () => _existingMatches.isEmpty && _rotation.isNotEmpty
+          ? _openMatches(MatchFilter.open)
+          : _openBulkScheduler(_existingMatches, _participants, _stages),
       onBroadcast: _showBroadcastDialog,
       onFinish: _openFinishScreen,
       onHelpers: () => Navigator.push(
@@ -3452,13 +3496,16 @@ class _AdminTournamentControlScreenState
     switch (alert) {
       case OrganizerAlert.disputed:
         overview.disputed.length == 1 &&
+                overview.disputed.first['players'] == null &&
                 !playsInMatch(overview.disputed.first, _ownId)
             ? _resolveDisputeDialog(overview.disputed.first)
             : _openMatches(MatchFilter.disputed);
       case OrganizerAlert.withoutDivision:
         _chooseDivisions();
       case OrganizerAlert.unscheduled:
-        _openBulkScheduler(overview.unscheduled, _participants, _stages);
+        overview.unscheduled.any((m) => m['players'] != null)
+            ? _openMatches(MatchFilter.open)
+            : _openBulkScheduler(overview.unscheduled, _participants, _stages);
       case OrganizerAlert.overdue:
         _openMatches(MatchFilter.overdue);
       case OrganizerAlert.unconfirmed:
@@ -3711,10 +3758,12 @@ class _AdminTournamentControlScreenState
         divStages.any((s) => TournamentEngine.isLadderFormat(s['format']?.toString() ?? '')) &&
             divParticipants.any((p) => p['ladder_position'] != null);
 
-    bool hasMatches = divMatches.isNotEmpty;
+    final ownStages = _stagesForDivision(division);
+    final hasRotation = ownStages.any(
+        (s) => _rotation.any((r) => r.id == s['id'].toString()));
+    bool hasMatches = divMatches.isNotEmpty || hasRotation;
     final isCompleted = _isClosed;
 
-    final ownStages = _stagesForDivision(division);
     final flows = stageFlows(ownStages, _divisionPlayers(division));
     final problems = stageProblems(ownStages, flows);
     final started = _divisionStarted(division);
@@ -3849,7 +3898,7 @@ class _AdminTournamentControlScreenState
           ),
 
         if (hasMatches || ladderStarted) ...[
-          if (!isCompleted) ...[
+          if (!isCompleted && !hasRotation) ...[
             const SizedBox(height: 15),
             _btn(
               "TVARKARAŠČIO PLANUOKLIS",

@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/utils/datetime_utils.dart';
 import 'match_plan.dart';
+import 'rotation/rotation.dart';
+import 'rotation/rotation_service.dart';
 import 'tournament_draw.dart';
 import 'tournament_placement.dart';
 import 'tournament_swiss.dart';
@@ -28,10 +30,12 @@ class TournamentEngine {
       _fetchAll('matches', tournamentId),
     ).wait;
     final stages = _stageList(tournament['stages_config']);
+    final rotation = await _rotation(tournamentId, stages);
     final fingerprint = _fingerprint(
       tournament['stages_config'],
       matches,
       participants,
+      rotation,
     );
     if (stages.isEmpty || participants.length < 2) {
       return MatchPlan(
@@ -62,6 +66,15 @@ class TournamentEngine {
         tooSmall.add('${stage['name'] ?? stage['id']}');
       } else if (isLadderFormat(format)) {
         draws.add(StageDraw(stage, const [], ladder: _ladderOrder(own)));
+      } else if (isRotatingFormat(format)) {
+        final players = {
+          for (final p in own)
+            if (p['user_id'] != null && p['is_injured'] != true)
+              p['user_id'].toString(),
+        }.toList();
+        players.length < 4
+            ? tooSmall.add('${stage['name'] ?? stage['id']} (reikia bent 4)')
+            : draws.add(StageDraw(stage, const [], rotating: players));
       } else if (isRoundRobinFormat(format) ||
           format.contains('Elimination') ||
           format.contains('Atkrintamosios') ||
@@ -77,6 +90,7 @@ class TournamentEngine {
       tournamentId: tournamentId,
       draws: draws,
       replaced: matches,
+      rotation: rotation,
       tooSmall: tooSmall,
       fingerprint: fingerprint,
       stagesConfig: stages.any((s) => s['entrants'] != null)
@@ -103,6 +117,7 @@ class TournamentEngine {
             config,
             matches,
             await _fetchAll('tournament_participants', id),
+            await _rotation(id, _stageList(config)),
           )
         : _fingerprint(config, _handoverMatches(source, config, matches));
     if (current != plan.fingerprint) throw const MatchPlanOutdated();
@@ -134,6 +149,14 @@ class TournamentEngine {
       if (draw.rows.isNotEmpty) {
         await client.from('matches').insert(draw.rows);
       }
+      if (draw.rotating.isNotEmpty) {
+        final stage = draw.stage['id'].toString();
+        await const RotationService().start(
+          id,
+          stage,
+          replace: plan.rotation.any((s) => s.id == stage),
+        );
+      }
       for (final p in draw.ladder.where((p) => p.isNew)) {
         await client
             .from('tournament_participants')
@@ -141,6 +164,14 @@ class TournamentEngine {
       }
     }
   }
+
+  static Future<List<RotationStage>> _rotation(
+    String tournamentId,
+    List<Map> stages,
+  ) async =>
+      hasRotation(stages)
+          ? await const RotationService().state(tournamentId)
+          : const [];
 
   static List<Map> _stageList(dynamic config) => [
         for (final s in config is List ? config : [?config])
@@ -151,9 +182,12 @@ class TournamentEngine {
     dynamic config,
     List<Map<String, dynamic>> matches, [
     List<Map<String, dynamic>> participants = const [],
+    List<RotationStage> rotation = const [],
   ]) =>
       jsonEncode([
         config,
+        for (final s in rotation)
+          for (final m in s.meetings) [m.id, m.status, m.json['games']],
         for (final m in matches)
           [
             for (final key in const [
@@ -163,7 +197,10 @@ class TournamentEngine {
               '${m[key]}',
           ],
         for (final p in participants)
-          [p['id'], p['user_id'], p['division'], p['ladder_position']],
+          [
+            p['id'], p['user_id'], p['division'], p['ladder_position'], //
+            p['is_injured'],
+          ],
       ]);
 
   /// Mačai, nuo kurių priklauso [sourceStageId] dalyvių perdavimas.
@@ -1809,9 +1846,11 @@ class TournamentEngine {
     final matches = await _fetchAll('matches', tournamentId);
 
     final raw = tournament['stages_config'];
+    final rotation = await _rotation(tournamentId, _stageList(raw));
     return TournamentFinishPlan(
       tournament: Map<String, dynamic>.from(tournament),
       matches: matches,
+      rotation: rotation,
       placements: computePlacements(
         stages: [
           for (final s in raw is List ? raw : [?raw])
@@ -1819,6 +1858,7 @@ class TournamentEngine {
         ],
         participants: participants,
         matches: matches,
+        rotation: rotation,
       ),
     );
   }

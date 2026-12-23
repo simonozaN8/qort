@@ -198,7 +198,11 @@ class CancelMatchSheet extends StatefulWidget {
     required this.submit,
     this.deadline,
     this.now,
+    this.group = false,
   });
+
+  /// Žaidžia ne vienas varžovas, o visa grupė.
+  final bool group;
 
   final String opponentName;
   final DateTime time;
@@ -233,7 +237,11 @@ class _CancelMatchSheetState extends State<CancelMatchSheet> {
     final now = widget.now ?? DateTime.now();
     final late = widget.time.isBefore(now.add(const Duration(hours: 24)));
     return [
-      widget.past
+      if (widget.group)
+        '${widget.past ? 'Grupė gaus pranešimą' : 'Grupė gaus pranešimą su priežastimi'}, '
+            'o laiką reikės derinti iš naujo.'
+      else
+        widget.past
           ? 'Varžovas gaus pranešimą, o mačas grįš prie nesuderintų.'
           : 'Varžovas gaus pranešimą su priežastimi, o mačas grįš prie '
               'nesuderintų.',

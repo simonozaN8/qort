@@ -13,6 +13,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
+import 'rotation/rotation.dart';
+import 'rotation/rotation_view.dart';
 import 'standings_tab.dart';
 import 'tournament_bracket_view.dart';
 import 'tournament_chat_tab.dart';
@@ -1567,9 +1569,13 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                 _lazyTab(0, _buildInfoTab),
                 _lazyTab(
                   1,
-                  () => StandingsTab(
-                    tournamentId: widget.tournament['id'].toString(),
+                  () => RotationOr(
                     stages: _stages,
+                    rotation: _rotationView(RotationShow.table),
+                    other: () => StandingsTab(
+                      tournamentId: widget.tournament['id'].toString(),
+                      stages: _stages,
+                    ),
                   ),
                 ),
                 _lazyTab(
@@ -1579,7 +1585,24 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                           tournamentId: widget.tournament['id'].toString(),
                           currentUserId: _currentUserId,
                         )
-                      : TournamentBracketView(
+                      : _stages.isNotEmpty &&
+                              _stages.every((s) =>
+                                  s is Map && isRotatingFormat(s['format']))
+                          ? const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(32),
+                                child: Text(
+                                  'Šiame turnyre medžio nėra: kas ratą '
+                                  'žaidžiama naujose grupėse. Jos – lange '
+                                  '„Mačai“.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: QortColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : TournamentBracketView(
                           matches: _matches,
                           participants: _participants,
                           stages: _stages,
@@ -1587,7 +1610,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                 ),
                 _lazyTab(
                   3,
-                  () => ScheduleTab(
+                  () => RotationOr(
+                    stages: _stages,
+                    rotation: _rotationView(RotationShow.meetings),
+                    other: () => ScheduleTab(
                     matches: _matches,
                     participants: _participants,
                     stages: _stages,
@@ -1636,6 +1662,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                     },
                     onMatchesActivated: _loadAllData,
                   ),
+                  ),
                 ),
                 _lazyTab(4, _buildParticipantsTab),
                 if (_showResultsTab)
@@ -1659,6 +1686,14 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
             ),
     );
   }
+
+  Widget _rotationView(RotationShow show) => RotationView(
+        tournamentId: widget.tournament['id'].toString(),
+        stages: _stages,
+        userId: _currentUserId,
+        show: show,
+        closed: const {'finished', 'cancelled'}.contains(_tournamentStatus),
+      );
 
   Widget _buildInfoTab() {
     final t = widget.tournament;

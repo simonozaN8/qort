@@ -1,3 +1,4 @@
+import 'rotation/rotation.dart';
 import 'tournament_placement.dart';
 
 /// Paruošti, bet dar neįrašyti mačai. Organizatorius mato būtent tas poras,
@@ -12,6 +13,7 @@ class MatchPlan {
     this.tooSmall = const [],
     this.waiting = const [],
     this.stagesConfig,
+    this.rotation = const [],
   });
 
   final String tournamentId;
@@ -35,8 +37,24 @@ class MatchPlan {
   /// Duomenys, iš kurių planas sudarytas. Jiems pasikeitus jis nebegalioja.
   final String fingerprint;
 
+  /// Dabartinės besikeičiančių porų grupės, kurios bus pakeistos.
+  final List<RotationStage> rotation;
+
+  int get replacedCount =>
+      replaced.where((m) => !isByeMatch(m)).length +
+      rotation.fold(0, (n, s) => n + s.meetings.length);
+
   /// Prarandami jau įvesti rezultatai.
-  int get lostResults => replaced
+  int get lostResults =>
+      rotation.fold(
+        0,
+        (n, s) =>
+            n +
+            s.meetings
+                .where((m) => m.games.any((g) => g.score != null))
+                .length,
+      ) +
+      replaced
       .where((m) =>
           !isByeMatch(m) &&
           const {'completed', 'played_waiting', 'disputed'}
@@ -48,7 +66,12 @@ class MatchPlan {
 
 /// Vieno etapo mačai.
 class StageDraw {
-  StageDraw(this.stage, this.rows, {this.ladder = const []});
+  StageDraw(
+    this.stage,
+    this.rows, {
+    this.ladder = const [],
+    this.rotating = const [],
+  });
 
   final Map stage;
   final List<Map<String, dynamic>> rows;
@@ -57,10 +80,16 @@ class StageDraw {
   final List<({String participantId, String userId, int position, bool isNew})>
       ladder;
 
+  /// Besikeičiančių porų dalyviai: jų grupes patvirtinus sudaro serveris.
+  final List<String> rotating;
+
   String get name => '${stage['name'] ?? stage['id']}';
 
   /// Kiek mačų reikės sužaisti: be laisvų ratų.
-  int get matchCount => rows.where((m) => !isByeMatch(m)).length;
+  int get matchCount => rotating.isNotEmpty
+      ? rotationGroupSizes(rotating.length)
+          .fold(0, (n, size) => n + rotationGamesFor(size))
+      : rows.where((m) => !isByeMatch(m)).length;
 
   /// Grupės pavadinimas → jos dalyviai. Atkrintamosiose tuščia.
   Map<String, List<String>> get groups {
@@ -84,8 +113,8 @@ class StageDraw {
               (m['player1_id'].toString(), m['player2_id']?.toString()),
       ];
 
-  int get playerCount => ladder.isNotEmpty
-      ? ladder.length
+  int get playerCount => ladder.isNotEmpty || rotating.isNotEmpty
+      ? ladder.length + rotating.length
       : {
           for (final m in rows) ...[?m['player1_id'], ?m['player2_id']],
         }.length;

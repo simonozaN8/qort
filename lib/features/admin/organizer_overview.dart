@@ -145,7 +145,8 @@ class OrganizerOverview {
     final drawn = <String>{};
     final played = <String>{};
     for (final m in real) {
-      for (final id in [m['player1_id'], m['player2_id']]) {
+      for (final id in m['players'] as List? ??
+          [m['player1_id'], m['player2_id']]) {
         if (id == null) continue;
         drawn.add(id.toString());
         if (m['status'] == 'completed' ||

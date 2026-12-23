@@ -25,6 +25,9 @@ import 'match_invite_card.dart';
 import 'match_invite_sheet.dart';
 import 'match_time_actions.dart';
 import '../profile/user_model.dart';
+import '../tournament/rotation/rotation.dart';
+import '../tournament/rotation/rotation_card.dart';
+import '../tournament/rotation/rotation_service.dart';
 import '../tournament/stage_mode.dart';
 import '../../core/push/push_enable_card.dart';
 import '../tournament/tournament_detail_screen.dart';
@@ -58,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _incomingProposals = [];
   List<dynamic> _unscheduledMatches = [];
   List<dynamic> _myTournaments = [];
+  List<RotationMeeting> _rotation = [];
   List<dynamic> _discoverEvents = [];
   int _blitzPoints = 0;
   int _userXp = 0;
@@ -74,6 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _confirmedMatches.isEmpty &&
       _incomingProposals.isEmpty &&
       _unscheduledMatches.isEmpty &&
+      _rotation.isEmpty &&
       _myTournaments.isEmpty;
 
   Timer? _refreshTimer;
@@ -134,6 +139,12 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           : Future<List<dynamic>>.value(const []);
 
+      final rotationFuture = widget.currentMode == AppMode.competition
+          ? const RotationService()
+              .mine()
+              .then<List<RotationMeeting>>((r) => r, onError: (_) => _rotation)
+          : Future.value(const <RotationMeeting>[]);
+
       final client = Supabase.instance.client;
       final overviewFuture = Future.wait<dynamic>([
         client
@@ -162,6 +173,7 @@ class _HomeScreenState extends State<HomeScreen> {
         dashboardFuture,
         discoverFuture,
         overviewFuture,
+        rotationFuture,
       ]);
       final data = results[0] as HomeDashboardData;
       final discover = results[1] as List<dynamic>;
@@ -201,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted && loadId == _loadId) {
         setState(() {
           _myTournaments = data.myTournaments;
+          _rotation = results[3] as List<RotationMeeting>;
           _confirmedMatches = data.confirmedMatches;
           _incomingProposals = data.incomingProposals;
           _unscheduledMatches = data.unscheduledMatches;
@@ -768,6 +781,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 24),
               ],
 
+              if (_rotation.isNotEmpty) ...[
+                _sectionHeader('Mano grupės', count: _rotation.length),
+                const SizedBox(height: 8),
+                for (final m in _rotation)
+                  RotationCard(
+                    key: ValueKey(m.id),
+                    meeting: m,
+                    userId: _currentUserId,
+                    onChanged: () => _loadDashboardData(silent: true),
+                  ),
+                const SizedBox(height: 24),
+              ],
+
               if (_confirmedMatches.isNotEmpty) ...[
                 _sectionHeader(
                   'Artimiausi mačai',
@@ -1213,10 +1239,17 @@ class _HomeScreenState extends State<HomeScreen> {
         onChanged: _reload,
       );
 
+  int get _upcomingCount =>
+      _confirmedMatches.length +
+      _rotation.where((m) => m.isOpen && m.time != null).length;
+
   /// Ko laukiama iš šio žmogaus: savo išsiųsti kvietimai neskaičiuojami.
   int get _actionCount =>
       _incomingProposals.length +
-      (_unscheduledMatches.any((m) => _waitingSince(m) == null) ? 1 : 0);
+      (_unscheduledMatches.any((m) => _waitingSince(m) == null) ? 1 : 0) +
+      _rotation
+          .where((m) => m.needsAction(_currentUserId, DateTime.now()))
+          .length;
 
   /// Išsiųstas ir dar galiojantis savo kvietimas.
   static String? _waitingSince(dynamic m) {
@@ -1715,7 +1748,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return HomeLiveScaffold(
       mode: widget.currentMode,
       userName: widget.userName,
-      upcomingMatches: _confirmedMatches.length,
+      upcomingMatches: _upcomingCount,
       actionItems: actionCount,
       isNewUser: _isPersonalDashboardEmpty,
       refreshAccent: accentColor,
@@ -1775,7 +1808,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Greita santrauka — matoma ir PC (platus ekranas), ne tik „pakeistos spalvos“.
   Widget _homeSummaryStrip(BuildContext context) {
     final actionCount = _actionCount;
-    final matchCount = _confirmedMatches.length;
+    final matchCount = _upcomingCount;
     final tourneyCount = _myTournaments.length;
 
     return Row(

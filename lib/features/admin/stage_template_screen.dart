@@ -178,6 +178,26 @@ class _StageTemplateScreenState extends State<StageTemplateScreen> {
             onChanged: (v) => change(_preset.copyWith(groups: v)),
           ),
         ),
+      if (t == StageTemplate.rotating) ...[
+        StageField(
+          label: 'Kiek ratų?',
+          help: QortFormHelpTexts.stageRotationRounds,
+          child: StageNumber(
+            value: _preset.rounds,
+            max: 20,
+            onChanged: (v) => change(_preset.copyWith(rounds: v)),
+          ),
+        ),
+        StageField(
+          label: 'Kiek dienų vienam ratui?',
+          help: QortFormHelpTexts.stageRotationDays,
+          child: StageNumber(
+            value: _preset.days,
+            max: 90,
+            onChanged: (v) => change(_preset.copyWith(days: v)),
+          ),
+        ),
+      ],
       if (t.picksBest)
         StageField(
           label: t.hasGroups

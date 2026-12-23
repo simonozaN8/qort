@@ -221,10 +221,25 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
 
   List<String> _summary() {
     final plan = _plan!;
+    final rotating = plan.meetings.isNotEmpty;
+    final missed = plan.meetings.where((m) => !m.isDone);
     final total = plan.realMatches.length;
     final absent = plan.absent.length;
     return [
-      if (total == 0)
+      if (rotating) ...[
+        missed.isEmpty
+            ? 'Sužaidė visos grupės (${plan.meetings.length}).'
+            : 'Nesužaidė grupių: ${missed.length} iš ${plan.meetings.length}. '
+                'Jos bus pažymėtos „Neįvyko“.',
+        if (missed.any((m) => m.isWaiting || m.status == 'disputed'))
+          'Yra nepatvirtintų ar ginčijamų grupių rezultatų – jie nebus '
+              'įskaityti.',
+        'Besikeičiančių porų rezultatai į RP neskaičiuojami, nes priklauso ir '
+            'nuo porininko.',
+      ],
+      if (total == 0 && rotating)
+        ...const <String>[]
+      else if (total == 0)
         'Mačų nebuvo.'
       else if (plan.unplayed.isEmpty)
         'Sužaisti visi mačai ($total).'
@@ -233,7 +248,9 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
       if (plan.unconfirmed.isNotEmpty)
         'Iš jų su nepatvirtintu ar ginčijamu rezultatu: '
             '${plan.unconfirmed.length} — jie nebus įskaityti.',
-      if (total == plan.unplayed.length && absent < plan.placements.length)
+      if (!rotating &&
+          total == plan.unplayed.length &&
+          absent < plan.placements.length)
         'Nesužaista nė vieno mačo — vietos siūlomos pagal eilę piramidėje.',
       if (absent > 0)
         'Dalyvių, nežaidusių nė karto: $absent iš ${plan.placements.length} — '

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../features/tournament/rotation/rotation.dart';
 import '../../features/tournament/stage_mode.dart';
 import '../constants/query_limits.dart';
 import '../utils/match_deadline.dart';
@@ -124,6 +125,9 @@ class HomeDashboardData {
         if (totalM > 0) {
           prog = completedM / totalM;
           statText = "Sužaista $completedM/$totalM";
+        } else if (hasRotation(tData['stages_config'])) {
+          // Grupių eiga rodoma atskirai, „Mano grupės“.
+          statText = "Besikeičiančios poros";
         } else {
           statText = "Laukiama tvarkaraščio";
         }

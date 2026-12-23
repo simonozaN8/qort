@@ -6,6 +6,7 @@ import '../../core/theme/qort_palette_extension.dart';
 import '../../core/theme/qort_theme.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
+import '../tournament/rotation/rotation.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/stage_setup.dart';
 import 'match_plan_view.dart' show PlanNotice;
@@ -137,6 +138,12 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
     final kind = StageKind.of(stage);
     final shape = widget.started ? null : _set;
     final many = stageGroupCount(stage) > 1;
+    final linkable = kind?.linkable ?? true;
+    // Besikeičiančios poros žaidžia visą divizioną vienu etapu.
+    final kinds = [
+      for (final k in StageKind.values)
+        if (k.linkable || k == kind || widget.stages.length == 1) k,
+    ];
     return [
       const Divider(height: 28),
       TextField(
@@ -156,13 +163,21 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
       StageField(
         label: 'Kaip žaidžiama?',
         help: [
-          for (final k in StageKind.values) '${k.title}. ${k.description}',
+          for (final k in kinds) '${k.title}. ${k.description}',
         ].join('\n\n'),
         child: StageDropdown<StageKind>(
           value: kind,
-          options: {for (final k in StageKind.values) k: k.title},
+          options: {for (final k in kinds) k: k.title},
           onChanged:
-              shape == null ? null : (k) => shape('format', k.format),
+              shape == null
+              ? null
+              : (k) {
+                  if (!k.linkable) {
+                    stage['advance_to'] = 'none';
+                    stage['drop_to'] = 'none';
+                  }
+                  shape('format', k.format);
+                },
         ),
       ),
       if (kind != null && kind.hasTable)
@@ -200,7 +215,9 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
                 shape == null ? null : (v) => shape('playoff_places', v),
           ),
         ),
-      StageField(
+      if (kind == StageKind.rotating) ..._rotation(),
+      if (linkable)
+        StageField(
         label: switch (kind) {
           StageKind.knockout => 'Kur eina nugalėtojas?',
           StageKind.qualifier => 'Kur eina laimėję?',
@@ -223,7 +240,8 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
             onChanged: (v) => _set('advancing_players', v),
           ),
         ),
-      StageField(
+      if (linkable)
+        StageField(
         label: kind == StageKind.knockout || kind == StageKind.qualifier
             ? 'Kur eina pralaimėję?'
             : 'Kur eina kiti?',
@@ -239,7 +257,8 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
           onChanged: (v) => _set('scheduling_type', v.label),
         ),
       ),
-      StageField(
+      if (linkable)
+        StageField(
         label: 'Iki kada sužaisti?',
         help: QortFormHelpTexts.stageEndDate,
         child: _date('end_date', 'Iki turnyro pabaigos'),
@@ -270,6 +289,50 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
     ];
   }
 
+  /// Ratų nustatymus galima keisti ir prasidėjus: jie galioja kitiems ratams.
+  List<Widget> _rotation() => [
+        StageField(
+          label: 'Kiek ratų?',
+          help: QortFormHelpTexts.stageRotationRounds,
+          child: StageNumber(
+            value: rotationRounds(stage),
+            max: 20,
+            onChanged: (v) => _set('rotation_rounds', v),
+          ),
+        ),
+        StageField(
+          label: 'Kiek dienų vienam ratui?',
+          help: QortFormHelpTexts.stageRotationDays,
+          child: StageNumber(
+            value: rotationDays(stage),
+            max: 90,
+            onChanged: (v) => _set('rotation_days', v),
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            'Paskutinis ratas – finalas',
+            style: TextStyle(color: context.qortPalette.textPrimary),
+          ),
+          subtitle: Text(
+            'Geriausi keturi žaidžia vienoje grupėje. Reikia bent 8 dalyvių.',
+            style: TextStyle(color: context.qortPalette.textSecondary),
+          ),
+          value: rotationHasFinal(stage),
+          onChanged: (v) => _set('rotation_final', v),
+        ),
+        StageField(
+          label: 'Kiek mažiausiai mačų reikia sužaisti?',
+          help: QortFormHelpTexts.stageRotationMinGames,
+          child: StageNumber(
+            value: rotationMinGames(stage),
+            max: 60,
+            onChanged: (v) => _set('rotation_min_games', v),
+          ),
+        ),
+      ];
+
   Widget _date(String key, String empty) => OutlinedButton.icon(
         onPressed: () => widget.onPickDate(key),
         icon: const Icon(LucideIcons.calendar, size: 16),
@@ -285,7 +348,7 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
       options: {
         'none': advance ? 'Niekur, čia jų pabaiga' : 'Toliau nežaidžia',
         for (final s in widget.stages)
-          if (s['id'].toString() != own)
+          if (s['id'].toString() != own && !isRotatingFormat(s['format']))
             s['id'].toString(): 'Į etapą „${s['name'] ?? 'Etapas'}“',
         '+': advance ? 'Į naują etapą: finalas' : 'Į naują etapą: paguoda',
         'later': 'Nuspręsiu vėliau',

@@ -32,6 +32,7 @@ class MatchInviteSheet extends StatefulWidget {
     BuildContext context, {
     required List<Map<String, dynamic>> matches,
     required VoidCallback onSent,
+    SendInvites send = MatchProposalService.send,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
     final result = await showModalBottomSheet<InviteResult>(
@@ -39,7 +40,7 @@ class MatchInviteSheet extends StatefulWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: context.qortPalette.surface,
-      builder: (_) => MatchInviteSheet(matches: matches),
+      builder: (_) => MatchInviteSheet(matches: matches, send: send),
     );
     if (result == null) return;
     messenger.showSnackBar(SnackBar(content: Text(result.message)));
@@ -206,7 +207,7 @@ class _MatchInviteSheetState extends State<MatchInviteSheet> {
             ),
           if (_current != null)
             Text(
-              'Kol varžovas nesutiko, galioja sutartas laikas: '
+              'Kol nesutikta, galioja sutartas laikas: '
               '${DateFormat('MM-dd HH:mm').format(DateTimeUtils.fromIso(_current))}.',
               style: secondary,
             ),

@@ -12,6 +12,7 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
   required Map<String, dynamic> match,
   required String Function(dynamic userId) nameOf,
   required String venueType,
+  String? title,
 }) {
     DateTime? selectedDate = match['scheduled_time'] != null
         ? DateTimeUtils.fromIso(match['scheduled_time'].toString())
@@ -45,7 +46,8 @@ Future<Map<String, dynamic>?> showMatchScheduleDialog(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    "${nameOf(match['player1_id'])} VS ${nameOf(match['player2_id'])}",
+                    title ??
+                        "${nameOf(match['player1_id'])} VS ${nameOf(match['player2_id'])}",
                     style: const TextStyle(
                       color: Colors.orange,
                       fontWeight: FontWeight.bold,
