@@ -26,12 +26,6 @@ class QortFormHelpTexts {
     'Oranžinis laikrodžio mygtukas viršuje pastumia visų jau nustatytų laikų pradžią +30 min.',
   ];
 
-  static const scoreEntry = [
-    'Įveskite kiekvieno seto rezultatą (pvz. 6:4). TB — tie-break skliausteliuose, jei buvo.',
-    'Laimėtojas skaičiuojamas pagal laimėtus setus; pilnas rezultatas rodomas kaip „6:4, 3:6, 10:7“.',
-    'Admin režime galite koreguoti net patvirtintus mačus — naudokite atsargiai.',
-  ];
-
   static const matchesTab = [
     '„Laukia“ — dar nėra laiko ar rezultato. Oficialus laikas rodomas žaliai, jei tvarkaraštį veda organizatorius.',
     'Admin: kalendorius — planuoti; žalia play — aktyvuoti; pieštukas — įvesti ar taisyti rezultatą.',
@@ -115,6 +109,22 @@ class QortFormHelpTexts {
       'Piramidę ši data užbaigia.';
   static const stageGroupCount =
       'Į kiek grupių padalinti dalyvius. Paskirstoma atsitiktinai ir po lygiai. Jei dalyvių per mažai, grupių bus mažiau, kad niekas neliktų vienas.';
+  static const stageScoring =
+      'Taškais: vedamas vienas skaičius, pvz. 16 : 8. Setais: vedamas '
+      'kiekvienas setas, pvz. 6 : 4, 3 : 6, 7 : 5, kaip numato sporto '
+      'taisyklės. Sudarius mačus pakeisti nebegalima.';
+  static const stageSetsToWin =
+      'Mačas baigiasi, kai viena pusė laimi tiek setų. Trumpiems mačams '
+      'pakanka vieno.';
+  static const stageSetTo =
+      'Pavyzdžiui, tenise 6 geimai, tinklinyje 25 taškai. Reikia dviejų '
+      'persvaros. Neįprastą rezultatą programa perklaus, bet leis įrašyti.';
+  static const stageLastSet =
+      'Kai setų skaičius lygus. Tenise vietoj trečio seto dažnai žaidžiama '
+      'iki 10 taškų, tinklinyje penktas setas žaidžiamas iki 15.';
+  static const stagePointsEnd =
+      'Žaidėjai matys šią taisyklę prie savo mačo. Jei įvestas rezultatas '
+      'jos neatitiks, programa perklaus, bet leis įrašyti.';
   static const stageRotationRounds =
       'Kiek kartų žaidėjai gaus naują grupę. Kitas ratas prasideda pats, kai '
       'sužaidžia visi arba baigiasi rato laikas.';

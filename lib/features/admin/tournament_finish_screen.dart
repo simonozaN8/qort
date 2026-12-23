@@ -127,7 +127,8 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
       title: 'Užbaigti turnyrą?',
       content: Text(
         '${_summary().join('\n')}\n\n'
-        'Vietos ir RP bus išdalinti, turnyras užrakintas. '
+        '${_noRp ? 'Vietos bus patvirtintos' : 'Vietos ir RP bus išdalinti'}, '
+        'turnyras užrakintas. '
         'Atšaukti šio veiksmo negalima.',
         style: const TextStyle(color: QortColors.textSecondary),
       ),
@@ -218,6 +219,9 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
       _placements = movePlace(_placements, target, place);
     });
   }
+
+  /// Vien besikeičiančios poros: RP neskiriami.
+  bool get _noRp => _plan!.meetings.isNotEmpty && _plan!.realMatches.isEmpty;
 
   List<String> _summary() {
     final plan = _plan!;
@@ -345,7 +349,10 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
         if (ranked.isNotEmpty) ...[
           _heading(
             'Galutinės vietos',
-            'Vietą galite pakeisti. Vienodą vietą užėmę pasidalija RP po lygiai.',
+            _noRp
+                ? 'Vietą galite pakeisti.'
+                : 'Vietą galite pakeisti. Vienodą vietą užėmę pasidalija RP po '
+                    'lygiai.',
           ),
           for (final (i, p) in ranked.indexed) ...[
             if (p.group.isNotEmpty && (i == 0 || ranked[i - 1].group != p.group))
@@ -388,7 +395,7 @@ class _TournamentFinishScreenState extends State<TournamentFinishScreen> {
           ElevatedButton.icon(
             onPressed: _finish,
             icon: const Icon(LucideIcons.flag, size: 18),
-            label: const Text('Užbaigti ir išdalinti RP'),
+            label: Text(_noRp ? 'Užbaigti turnyrą' : 'Užbaigti ir išdalinti RP'),
             style: ElevatedButton.styleFrom(
               backgroundColor: _accent,
               foregroundColor: Colors.black,

@@ -7,6 +7,7 @@ import 'package:sporto_projektas/features/admin/organizer_matches_view.dart';
 import 'package:sporto_projektas/features/admin/organizer_overview.dart';
 import 'package:sporto_projektas/features/admin/organizer_participants_view.dart';
 import 'package:sporto_projektas/features/tournament/match_score_dialog.dart';
+import 'package:sporto_projektas/features/tournament/match_scoring.dart';
 
 void main() {
   setUpAll(() => initializeDateFormatting());
@@ -249,7 +250,8 @@ void main() {
             c,
             p1Name: 'A',
             p2Name: 'B',
-            isAdminOverride: true,
+            scoring: MatchScoring.ofSport('Tenisas'),
+            finalSay: true,
           ),
           child: const Text('atidaryti'),
         ),
@@ -257,14 +259,32 @@ void main() {
     ));
     await t.tap(find.text('atidaryti'));
     await t.pumpAndSettle();
-    await t.tap(find.text('PATVIRTINTI (ADMIN)'));
+    final save = find.text('Išsaugoti rezultatą');
+    await t.tap(save);
     await t.pumpAndSettle();
-    expect(find.text('PATVIRTINTI (ADMIN)'), findsOneWidget);
-    await t.enterText(find.byType(TextField).at(0), '6');
-    await t.enterText(find.byType(TextField).at(1), '4');
-    await t.tap(find.text('PATVIRTINTI (ADMIN)'));
+    expect(find.text('Įveskite rezultatą.'), findsOneWidget);
+    // Laukai eina eilutėmis: A pusės setai, tada B.
+    Future<void> set(int i, String a, String b) async {
+      final n = find.byType(TextField).evaluate().length ~/ 2;
+      await t.enterText(find.byType(TextField).at(i), a);
+      await t.enterText(find.byType(TextField).at(n + i), b);
+      await t.pump();
+    }
+
+    await set(0, '6', '4');
+    await set(1, '3', '6');
+    expect(find.byType(TextField), findsNWidgets(6));
+    await t.tap(save);
+    await t.pump();
+    expect(find.text('Šiame mače turi būti laimėtojas.'), findsOneWidget);
+    // Neįprastas setas perklausiamas, bet įrašomas.
+    await set(2, '5', '2');
+    await t.tap(save);
+    await t.pump();
+    expect(find.textContaining('neįprastas seto rezultatas'), findsOneWidget);
+    await t.tap(find.text('Siųsti vis tiek'));
     await t.pumpAndSettle();
-    expect(score, (p1: 1, p2: 0, sets: '6:4'));
+    expect(score, (p1: 2, p2: 1, sets: '6:4, 3:6, 5:2'));
   });
 
   testWidgets('data be laiko neišsaugoma tylomis', (t) async {

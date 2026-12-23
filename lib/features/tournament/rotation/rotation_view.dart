@@ -5,6 +5,7 @@ import '../../../core/services/match_proposal_service.dart';
 import '../../../core/theme/notification_bell.dart';
 import '../../../core/theme/qort_palette_extension.dart';
 import '../../../core/theme/qort_theme.dart';
+import '../../../core/utils/lt_plural.dart';
 import 'rotation.dart';
 import 'rotation_card.dart';
 import 'rotation_service.dart';
@@ -310,45 +311,11 @@ class _RotationViewState extends State<RotationView> {
   Widget _table(RotationStage s, List<Widget> head) {
     final p = context.qortPalette;
     final secondary = TextStyle(color: p.textSecondary, height: 1.4);
-    Widget row(List<String> cells, TextStyle style, {bool mine = false}) =>
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          color: mine ? p.primary.withValues(alpha: 0.12) : null,
-          child: Row(
-            children: [
-              SizedBox(width: 30, child: Text(cells[0], style: style)),
-              Expanded(
-                child: Text(
-                  cells[1],
-                  style: style,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              for (final (i, width) in const [48.0, 48.0, 56.0].indexed)
-                SizedBox(
-                  width: width,
-                  child: Text(
-                    cells[i + 2],
-                    textAlign: TextAlign.end,
-                    style: i == 2
-                        ? style.copyWith(fontWeight: FontWeight.bold)
-                        : style,
-                  ),
-                ),
-            ],
-          ),
-        );
     final fewer = s.table.any((r) => !r.enough);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         ...head,
-        Text(
-          'Kiekvienas gauna savo poros taškus. Vietą lemia taškų vidurkis per '
-          'mačą, todėl nesužaistas mačas nekenkia.',
-          style: secondary,
-        ),
-        const SizedBox(height: 12),
         if (s.table.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
@@ -358,34 +325,18 @@ class _RotationViewState extends State<RotationView> {
               style: secondary,
             ),
           )
-        else
-          Container(
-            decoration: QortTheme.card(p),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                row(
-                  const ['', 'Žaidėjas', 'Mačai', 'Taškai', 'Vidurkis'],
-                  TextStyle(color: p.textSecondary, fontSize: 11),
-                ),
-                for (final r in s.table)
-                  row(
-                    [
-                      '${r.place}',
-                      r.name,
-                      '${r.games}',
-                      '${r.points}',
-                      r.average.toStringAsFixed(1).replaceFirst('.', ','),
-                    ],
-                    TextStyle(
-                      color: r.enough ? p.textPrimary : p.textSecondary,
-                      fontSize: 14,
-                    ),
-                    mine: r.userId == widget.userId,
-                  ),
-              ],
-            ),
+        else ...[
+          for (final r in s.table) _row(s, r),
+          const SizedBox(height: 4),
+          Text(
+            s.scoring.sets
+                ? 'Vietą lemia laimėtų mačų dalis, o jai sutapus – setų ir '
+                    '${s.scoring.games ? 'geimų' : 'taškų'} skirtumas.'
+                : 'Kiekvienas gauna savo poros taškus. Vietą lemia jų '
+                    'vidurkis per mačą, todėl nesužaistas mačas nekenkia.',
+            style: secondary,
           ),
+        ],
         if (fewer) ...[
           const SizedBox(height: 12),
           Text(
@@ -395,6 +346,95 @@ class _RotationViewState extends State<RotationView> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _row(RotationStage s, RotationRow r) {
+    final p = context.qortPalette;
+    final mine = r.userId == widget.userId;
+    final text = r.enough ? p.textPrimary : p.textSecondary;
+    final medal = !r.enough
+        ? null
+        : switch (r.place) {
+            1 => const Color(0xFFEAB308),
+            2 => const Color(0xFF94A3B8),
+            3 => const Color(0xFFC2773B),
+            _ => null,
+          };
+    final diff = r.points - r.against;
+    final (value, unit) = s.scoring.sets
+        ? ('${r.wins} iš ${r.games}', 'laimėta')
+        : (r.average.toStringAsFixed(1).replaceFirst('.', ','), 'vidurkis');
+    final games = '${r.games} ${ltPlural(r.games, 'mačas', 'mačai', 'mačų')}';
+    final detail = s.scoring.sets
+        ? '${s.scoring.games ? 'Geimai' : 'Taškai'} ${r.points}:${r.against} '
+            '(${diff > 0 ? '+' : ''}$diff)'
+        : '$games, ${r.points} '
+            '${ltPlural(r.points, 'taškas', 'taškai', 'taškų')}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: QortTheme.card(p, borderColor: mine ? p.primary : null),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: medal ?? p.surfaceElevated,
+              border: medal == null ? Border.all(color: p.border) : null,
+            ),
+            child: Text(
+              '${r.place}',
+              style: TextStyle(
+                color: medal == null ? text : const Color(0xFF0B1220),
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  r.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  detail,
+                  style: TextStyle(color: p.textSecondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  color: text,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                unit,
+                style: TextStyle(color: p.textSecondary, fontSize: 12),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

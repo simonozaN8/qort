@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/utils/datetime_utils.dart';
+import '../tournament/match_scoring.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/tournament_placement.dart' show isByeMatch;
 import 'organizer_overview.dart';
@@ -280,7 +281,8 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
     final hasScore = const {'completed', 'played_waiting', 'disputed'}
         .contains(status);
     final details = m['match_details'];
-    final sets = details is Map ? details['score_str']?.toString() ?? '' : '';
+    final shown = shownScore(m['score_p1'], m['score_p2'],
+        details is Map ? details['score_str'] : null);
     final known = m['player1_id'] != null && m['player2_id'] != null;
     final own = playsInMatch(m, widget.ownId);
     final overdue = widget.overview.overdue.contains(m);
@@ -332,8 +334,8 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
             ),
             const SizedBox(height: 6),
             for (final (id, score) in [
-              (m['player1_id'], m['score_p1']),
-              (m['player2_id'], m['score_p2']),
+              (m['player1_id'], shown.a),
+              (m['player2_id'], shown.b),
             ])
               Row(
                 children: [
@@ -351,7 +353,7 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
                   ),
                   if (hasScore)
                     Text(
-                      '${score ?? '–'}',
+                      score,
                       style: TextStyle(
                         color: p.textPrimary,
                         fontSize: 15,
@@ -360,9 +362,9 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
                     ),
                 ],
               ),
-            if (hasScore && sets.isNotEmpty)
+            if (hasScore && shown.detail != null)
               Text(
-                sets,
+                shown.detail!,
                 style: TextStyle(color: p.textSecondary, fontSize: 12),
               ),
             const SizedBox(height: 4),

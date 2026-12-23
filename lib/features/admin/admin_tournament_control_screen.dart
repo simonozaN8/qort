@@ -29,6 +29,7 @@ import '../tournament/rotation/rotation.dart';
 import '../tournament/rotation/rotation_service.dart';
 import '../tournament/rotation/rotation_view.dart';
 import '../tournament/match_score_dialog.dart';
+import '../tournament/match_scoring.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/stage_setup.dart';
 import '../tournament/tournament_detail_screen.dart';
@@ -1396,7 +1397,12 @@ class _AdminTournamentControlScreenState
       context,
       p1Name: _participantDisplayName(match['player1_id']),
       p2Name: _participantDisplayName(match['player2_id']),
-      isAdminOverride: true,
+      scoring: MatchScoring.of(
+        StageMode.stageOf(match, _stages),
+        sport: widget.tournament['sport']?.toString(),
+      ),
+      allowTie: tieAllowed(match, _stages),
+      finalSay: true,
     );
     if (score == null || !mounted) return;
     await _saveMatchResult(match, score, note: note);
@@ -3822,6 +3828,7 @@ class _AdminTournamentControlScreenState
             stage: stage,
             stages: ownStages,
             flow: flows[stage['id'].toString()]!,
+            sport: widget.tournament['sport']?.toString(),
             problems: problems[stage['id'].toString()] ?? const [],
             started: _stageStarted(stage),
             closed: isCompleted,

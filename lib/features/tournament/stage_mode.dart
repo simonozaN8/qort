@@ -33,14 +33,16 @@ enum StageMode {
       MatchConstants.confirmMinutesOptions[
           MatchConstants.defaultConfirmMinutes]!;
 
-  static StageMode ofMatch(Map match, List<dynamic> stages) {
-    final own = stages.whereType<Map>().where((s) =>
+  static StageMode ofMatch(Map match, List<dynamic> stages) =>
+      of(stageOf(match, stages));
+
+  static Map? stageOf(Map match, List<dynamic> stages) =>
+      stages.whereType<Map>().where((s) =>
         s['id'] == match['stage'] ||
         // Piramidės iššūkiai etapo id neturi.
         (match['stage'] == 'ladder' &&
-            TournamentEngine.isLadderFormat(s['format']?.toString())));
-    return of(own.firstOrNull);
-  }
+            TournamentEngine.isLadderFormat(s['format']?.toString())))
+          .firstOrNull;
 
   /// Ar žaidėjas gali įvesti savo mačo rezultatą. Mišriame etape nelaukiama,
   /// kol organizatorius mačą aktyvuos.
@@ -51,6 +53,11 @@ enum StageMode {
             (match['status'] == 'pending' && match['stage'] != 'ladder'),
       };
 }
+
+/// Lygiosios galimos tik lentelės mačuose, jei etapas jas leidžia.
+bool tieAllowed(Map match, List<dynamic> stages) =>
+    match['group_name'] != null &&
+    StageMode.stageOf(match, stages)?['allow_ties'] == true;
 
 /// Būsenos, kuriose žaidėjas gali pateikti rezultatą. Kitu atveju jį jau
 /// įvedė varžovas arba organizatorius.

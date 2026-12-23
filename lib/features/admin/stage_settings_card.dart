@@ -6,6 +6,7 @@ import '../../core/theme/qort_palette_extension.dart';
 import '../../core/theme/qort_theme.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
+import '../tournament/match_scoring.dart';
 import '../tournament/rotation/rotation.dart';
 import '../tournament/stage_mode.dart';
 import '../tournament/stage_setup.dart';
@@ -26,6 +27,7 @@ class StageSettingsCard extends StatefulWidget {
     required this.onDelete,
     required this.onPickDate,
     required this.onCreateTarget,
+    this.sport,
     this.problems = const [],
     this.initiallyOpen = false,
   });
@@ -35,6 +37,9 @@ class StageSettingsCard extends StatefulWidget {
   /// Visi diviziono etapai, tarp jų ir [stage].
   final List<Map<String, dynamic>> stages;
   final StageFlow flow;
+
+  /// Turnyro sportas: pagal jį siūlomos setų taisyklės.
+  final String? sport;
 
   /// Mačai jau sudaryti: etapo formos nebekeisti.
   final bool started;
@@ -117,6 +122,7 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
           const SizedBox(height: 4),
           for (final line in describeStage(stage, widget.stages, widget.flow))
             Text(line, style: secondary),
+          if (_scoring.rule != null) Text(_scoring.rule!, style: secondary),
           Text(
             'Rezultatus įveda: '
             '${StageMode.of(stage).title.toLowerCase()}.'
@@ -216,6 +222,7 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
           ),
         ),
       if (kind == StageKind.rotating) ..._rotation(),
+      ..._scoringFields(),
       if (linkable)
         StageField(
         label: switch (kind) {
@@ -286,6 +293,114 @@ class _StageSettingsCardState extends State<StageSettingsCard> {
             label: const Text('Ištrinti etapą'),
           ),
         ),
+    ];
+  }
+
+  MatchScoring get _scoring => MatchScoring.of(stage, sport: widget.sport);
+
+  /// Taškais arba pagal sporto taisykles. Pradėjus nebekeičiama: įvesti
+  /// rezultatai nebesutaptų.
+  List<Widget> _scoringFields() {
+    final s = _scoring;
+    void save(MatchScoring next) {
+      stage.addAll(next.toStage());
+      widget.onChanged();
+    }
+
+    void Function(V)? edit<V>(MatchScoring Function(V) next) =>
+        widget.started ? null : (v) => save(next(v));
+    MatchScoring sets({int? win, int? to, int? last}) => MatchScoring.sets(
+          games: s.games,
+          setsToWin: win ?? s.setsToWin,
+          setTo: to ?? s.setTo,
+          lastSetTo: last ?? s.lastSetTo,
+        );
+    final unit = s.games ? 'geimų' : 'taškų';
+    return [
+      if (s.sets || MatchScoring.sportHasSets(widget.sport))
+        StageField(
+          label: 'Kaip skaičiuojamas rezultatas?',
+          help: QortFormHelpTexts.stageScoring,
+          child: StageDropdown<bool>(
+            value: s.sets,
+            options: const {
+              true: 'Setais, pagal sporto taisykles',
+              false: 'Taškais, pvz. 16 : 8',
+            },
+            onChanged: edit((v) => v
+                ? MatchScoring.ofSport(widget.sport,
+                    short: isRotatingFormat(stage['format']))
+                : const MatchScoring.points()),
+          ),
+        ),
+      if (s.sets) ...[
+        StageField(
+          label: 'Kiek setų reikia laimėti?',
+          help: QortFormHelpTexts.stageSetsToWin,
+          child: StageDropdown<int>(
+            value: s.setsToWin,
+            options: const {
+              1: 'Vieną, žaidžiamas vienas setas',
+              2: 'Du iš trijų',
+              3: 'Tris iš penkių',
+            },
+            onChanged: edit((v) => sets(win: v)),
+          ),
+        ),
+        StageField(
+          label: 'Iki kiek $unit žaidžiamas setas?',
+          help: QortFormHelpTexts.stageSetTo,
+          child: StageNumber(
+            value: s.setTo,
+            max: 99,
+            onChanged: edit((v) => sets(to: v)),
+          ),
+        ),
+        if (s.setsToWin > 1)
+          StageField(
+            label: 'Lemiamas setas',
+            help: QortFormHelpTexts.stageLastSet,
+            child: StageDropdown<int>(
+              value: s.lastSetTo,
+              options: {
+                0: 'Toks pat kaip kiti',
+                for (final n in {10, 15, if (s.lastSetTo > 0) s.lastSetTo})
+                  n: 'Trumpas, iki $n taškų',
+              },
+              onChanged: edit((v) => sets(last: v)),
+            ),
+          ),
+      ] else ...[
+        StageField(
+          label: 'Kada baigiasi mačas?',
+          help: QortFormHelpTexts.stagePointsEnd,
+          child: StageDropdown<PointsEnd>(
+            value: s.end,
+            options: const {
+              PointsEnd.open: 'Riba nenustatyta',
+              PointsEnd.first: 'Kai kas nors surenka tiek taškų',
+              PointsEnd.total: 'Kai iš viso sužaista tiek taškų',
+            },
+            onChanged: edit((v) => MatchScoring.points(
+                  end: v,
+                  pointsTo: s.pointsTo > 0
+                      ? s.pointsTo
+                      : (v == PointsEnd.total ? 24 : 21),
+                )),
+          ),
+        ),
+        if (s.end != PointsEnd.open)
+          StageField(
+            label: 'Kiek taškų?',
+            help: QortFormHelpTexts.stagePointsEnd,
+            child: StageNumber(
+              value: s.pointsTo,
+              max: 99,
+              onChanged:
+                  edit((v) => MatchScoring.points(end: s.end, pointsTo: v)),
+            ),
+          ),
+      ],
     ];
   }
 

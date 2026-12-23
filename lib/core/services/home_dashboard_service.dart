@@ -175,7 +175,7 @@ class HomeDashboardService {
 
     final myMatchesRes = await _client
         .from('matches')
-        .select('*, tournaments(name, format, stages_config, '
+        .select('*, tournaments(name, sport, format, stages_config, '
             'end_date, status, finished_at)')
         .or('player1_id.eq.$userId,player2_id.eq.$userId')
         .order('created_at', ascending: false)

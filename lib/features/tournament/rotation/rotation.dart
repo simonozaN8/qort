@@ -1,4 +1,5 @@
 import '../../../core/utils/datetime_utils.dart';
+import '../match_scoring.dart';
 import '../stage_mode.dart';
 
 // Besikeičiančios poros: žaidėjai registruojasi po vieną, kas ratą gauna naują
@@ -64,17 +65,27 @@ class RotationGame {
                 ((m['s'] as List)[0] as num).toInt(),
                 ((m['s'] as List)[1] as num).toInt(),
               )
-            : null;
+            : null,
+        sets = [
+          if (m['sets'] is List)
+            for (final s in m['sets'] as List)
+              (((s as List)[0] as num).toInt(), (s[1] as num).toInt()),
+        ];
 
   final List<String> a;
   final List<String> b;
-  final (int, int)? score;
+  final ScorePair? score;
+
+  /// Setų rezultatai, kai žaidžiama setais.
+  final List<ScorePair> sets;
 }
 
 /// Grupės susitikimas: vienas laikas ir keli mačai.
 class RotationMeeting {
-  RotationMeeting(this.json, {String? mode})
-      : players = [
+  RotationMeeting(this.json, {String? mode, Map? scoring})
+      : scoring = MatchScoring.of(
+            {...?(scoring ?? json['scoring'] as Map?), 'format': 'Rotating'}),
+        players = [
           for (final p in json['players'] as List? ?? const [])
             RotationPlayer(p as Map),
         ],
@@ -86,6 +97,7 @@ class RotationMeeting {
   final List<RotationPlayer> players;
   final List<RotationGame> games;
   final StageMode mode;
+  final MatchScoring scoring;
 
   String get id => json['id'].toString();
   String get stageId => json['stage'].toString();
@@ -121,7 +133,20 @@ class RotationMeeting {
 
   String nameOf(String id) => player(id)?.name ?? 'Žaidėjas';
 
-  String namesOf(Iterable<String> ids) => ids.map(nameOf).join(' ir ');
+  /// Vardas be pavardės, jei grupėje jis vienintelis toks.
+  String shortNameOf(String id) {
+    String first(String name) => name.trim().split(RegExp(r'\s+')).first;
+    final name = nameOf(id);
+    final same = players.where((p) => first(p.name) == first(name)).length;
+    return same > 1 ? name : first(name);
+  }
+
+  String shortNamesOf(Iterable<String> ids) =>
+      ids.map(shortNameOf).join(' ir ');
+
+  /// Mačo skaičiai: setai arba vienas taškų rezultatas.
+  List<ScorePair> detailOf(RotationGame g) =>
+      g.sets.isNotEmpty ? g.sets : [?g.score];
 
   String othersThan(String? userId) =>
       [for (final p in players) if (p.id != userId) p.name].join(', ');
@@ -162,6 +187,7 @@ class RotationRow {
         games = (m['games'] as num).toInt(),
         wins = (m['wins'] as num).toInt(),
         points = (m['points'] as num).toInt(),
+        against = (m['against'] as num?)?.toInt() ?? 0,
         average = (m['average'] as num).toDouble(),
         enough = m['enough'] == true,
         place = (m['place'] as num).toInt();
@@ -171,6 +197,7 @@ class RotationRow {
   final int games;
   final int wins;
   final int points;
+  final int against;
   final double average;
 
   /// Sužaidė tiek mačų, kiek reikalauja organizatorius.
@@ -185,11 +212,14 @@ class RotationStage {
         round = (m['round'] as num).toInt(),
         rounds = (m['rounds'] as num).toInt(),
         minGames = (m['min_games'] as num).toInt(),
+        scoring = MatchScoring.of(
+            {...?(m['scoring'] as Map?), 'format': 'Rotating'}),
         meetings = [
           for (final x in m['meetings'] as List)
             RotationMeeting(
               Map<String, dynamic>.from(x as Map),
               mode: m['stage_mode']?.toString() ?? '',
+              scoring: m['scoring'] as Map?,
             ),
         ],
         table = [for (final x in m['table'] as List) RotationRow(x as Map)];
@@ -198,6 +228,7 @@ class RotationStage {
   final int round;
   final int rounds;
   final int minGames;
+  final MatchScoring scoring;
   final List<RotationMeeting> meetings;
   final List<RotationRow> table;
 

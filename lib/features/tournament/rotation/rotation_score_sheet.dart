@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/services/match_proposal_service.dart';
 import '../../../core/theme/qort_palette_extension.dart';
+import '../match_scoring.dart';
+import '../score_entry.dart';
 import 'rotation.dart';
 
 /// Visų grupės mačų rezultatai vienu kartu. Grąžina tai, ką grąžino [submit].
@@ -12,59 +13,69 @@ class RotationScoreSheet extends StatefulWidget {
     required this.meeting,
     required this.submit,
     required this.finalSay,
+    this.userId,
   });
 
   final RotationMeeting meeting;
-  final Future<bool> Function(List<(int, int)?> scores) submit;
+  final Future<bool> Function(List<List<ScorePair>?> scores) submit;
 
   /// Veda organizatorius: patvirtinimo nereikia.
   final bool finalSay;
+  final String? userId;
 
   @override
   State<RotationScoreSheet> createState() => _RotationScoreSheetState();
 }
 
 class _RotationScoreSheetState extends State<RotationScoreSheet> {
-  late final _fields = [
+  late final _drafts = [
     for (final g in widget.meeting.games)
-      (
-        TextEditingController(text: g.score?.$1.toString()),
-        TextEditingController(text: g.score?.$2.toString()),
-      ),
+      ScoreDraft(widget.meeting.scoring, widget.meeting.detailOf(g)),
   ];
   bool _busy = false;
   String? _error;
+  String? _warning;
 
   @override
   void dispose() {
-    for (final (a, b) in _fields) {
-      a.dispose();
-      b.dispose();
+    for (final d in _drafts) {
+      d.dispose();
     }
     super.dispose();
   }
 
   Future<void> _submit() async {
-    final scores = <(int, int)?>[];
-    String? error;
-    for (final (i, (a, b)) in _fields.indexed) {
-      final x = int.tryParse(a.text), y = int.tryParse(b.text);
-      if (a.text.isEmpty && b.text.isEmpty) {
+    final scoring = widget.meeting.scoring;
+    final scores = <List<ScorePair>?>[];
+    String? error, warning;
+    for (final (i, d) in _drafts.indexed) {
+      final (score, wrong) = d.read();
+      if (wrong != null) {
+        error ??= '${i + 1} mačas. $wrong';
+      } else if (score.isEmpty) {
         scores.add(null);
-      } else if (x == null || y == null) {
-        error ??= '${i + 1} mače įveskite abiejų porų taškus.';
-      } else if (x == 0 && y == 0) {
+      } else if (score.first == (0, 0)) {
         error ??= '${i + 1} mačas 0 : 0. Jei nežaidėte, palikite tuščią.';
       } else {
-        scores.add((x, y));
+        final odd = scoring.oddity(score);
+        if (odd != null) warning ??= '${i + 1} mačas. $odd';
+        scores.add(score);
       }
     }
     if (error == null && scores.every((s) => s == null)) {
       error = 'Įveskite bent vieno mačo rezultatą.';
     }
-    setState(() => _error = error);
-    if (error != null) return;
-    setState(() => _busy = true);
+    if (error != null || (warning != null && warning != _warning)) {
+      setState(() {
+        _error = error;
+        _warning = error == null ? warning : null;
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       final done = await widget.submit(scores);
       if (mounted) Navigator.pop(context, done);
@@ -79,89 +90,39 @@ class _RotationScoreSheetState extends State<RotationScoreSheet> {
   Widget build(BuildContext context) {
     final p = context.qortPalette;
     final m = widget.meeting;
-    Widget field(TextEditingController c, String label) => SizedBox(
-          width: 64,
-          child: Semantics(
-            label: label,
-            child: TextField(
-              controller: c,
-              keyboardType: TextInputType.number,
-              textAlign: TextAlign.center,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(2),
-              ],
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
-              decoration: const InputDecoration(isDense: true),
-            ),
-          ),
-        );
-    Widget pair(List<String> ids, TextEditingController c) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  m.namesOf(ids),
-                  style: TextStyle(color: p.textPrimary),
-                ),
-              ),
-              const SizedBox(width: 12),
-              field(c, 'Taškai: ${m.namesOf(ids)}'),
-            ],
-          ),
-        );
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-          20, 20, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Grupės rezultatai',
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Kiekvienas žaidėjas gauna savo poros taškus. Nesužaistą mačą '
-            'palikite tuščią.',
-            style: TextStyle(color: p.textSecondary, height: 1.4),
-          ),
-          for (final (i, g) in m.games.indexed) ...[
-            const Divider(height: 24),
-            Text(
+    return ScoreSheetFrame(
+      title: 'Grupės rezultatai',
+      hint: [
+        ?m.scoring.rule,
+        'Nesužaistą mačą palikite tuščią.',
+      ].join(' '),
+      error: _error,
+      warning: _warning,
+      button: _busy
+          ? 'Siunčiama…'
+          : _warning != null
+              ? 'Siųsti vis tiek'
+              : widget.finalSay
+                  ? 'Išsaugoti rezultatus'
+                  : 'Siųsti kitiems patvirtinti',
+      onSubmit: _busy ? null : _submit,
+      children: [
+        for (final (i, g) in m.games.indexed) ...[
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 14, bottom: 6),
+            child: Text(
               '${i + 1} mačas',
               style: TextStyle(color: p.textSecondary, fontSize: 13),
             ),
-            pair(g.a, _fields[i].$1),
-            pair(g.b, _fields[i].$2),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-          ],
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : _submit,
-            style:
-                FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            child: Text(_busy
-                ? 'Siunčiama…'
-                : widget.finalSay
-                    ? 'Išsaugoti rezultatus'
-                    : 'Siųsti kitiems patvirtinti'),
+          ),
+          ScoreBoardFields(
+            draft: _drafts[i],
+            sideA: m.shortNamesOf(g.a),
+            sideB: m.shortNamesOf(g.b),
+            onChanged: () => setState(() => _error = _warning = null),
           ),
         ],
-      ),
+      ],
     );
   }
 }

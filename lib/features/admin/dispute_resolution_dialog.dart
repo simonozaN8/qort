@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/utils/datetime_utils.dart';
+import '../tournament/match_scoring.dart';
 
 enum DisputeChoice { keep, change }
 
@@ -17,6 +18,7 @@ Future<DisputeChoice?> showDisputeResolutionDialog(
       details is Map ? details['score_str']?.toString().trim() ?? '' : '';
   final s1 = int.tryParse(match['score_p1']?.toString() ?? '');
   final s2 = int.tryParse(match['score_p2']?.toString() ?? '');
+  final shown = shownScore(s1, s2, sets);
   final entered = s1 != null &&
       s2 != null &&
       !(details is Map && details['is_no_score'] == true);
@@ -62,7 +64,8 @@ Future<DisputeChoice?> showDisputeResolutionDialog(
               ),
               text(
                 entered
-                    ? '$s1:$s2${sets.isEmpty ? '' : ' ($sets)'}'
+                    ? '${shown.a}:${shown.b}'
+                        '${shown.detail == null ? '' : ' (${shown.detail})'}'
                     : 'Rezultato nėra',
                 strong: true,
               ),
@@ -96,7 +99,7 @@ Future<DisputeChoice?> showDisputeResolutionDialog(
           if (entered)
             TextButton(
               onPressed: () => Navigator.pop(ctx, DisputeChoice.keep),
-              child: Text('Palikti $s1:$s2'),
+              child: Text('Palikti ${shown.a}:${shown.b}'),
             ),
         ],
       );

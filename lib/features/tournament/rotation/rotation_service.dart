@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/services/match_proposal_service.dart';
 import '../../../core/utils/datetime_utils.dart';
+import '../match_scoring.dart';
 import 'rotation.dart';
 
 /// Serverio veiksmai su besikeičiančiomis poromis.
@@ -86,11 +87,21 @@ class RotationService {
   }
 
   /// `true` — užskaityta iškart, `false` — laukiama kitų patvirtinimo.
-  Future<bool> submit(String id, List<(int, int)?> scores) async {
+  Future<bool> submit(
+    String id,
+    List<List<ScorePair>?> scores, {
+    required bool sets,
+  }) async {
     final r = await _client.rpc('rotation_submit', params: {
       'p_meeting': id,
       'p_scores': [
-        for (final s in scores) s == null ? null : [s.$1, s.$2],
+        for (final score in scores)
+          if (score == null)
+            null
+          else if (sets)
+            [for (final (a, b) in score) [a, b]]
+          else
+            [score.first.$1, score.first.$2],
       ],
     }) as Map;
     return r['state'] == 'completed';

@@ -23,6 +23,7 @@ import 'stage_mode.dart';
 import 'stage_setup.dart';
 import 'ladder_tab.dart';
 import 'match_score_dialog.dart';
+import 'match_scoring.dart';
 import 'results_tab.dart';
 import 'tournament_engine.dart';
 import '../../core/services/match_auto_activate_service.dart';
@@ -1175,7 +1176,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       context,
       p1Name: _findName(match['player1_id']),
       p2Name: _findName(match['player2_id']),
-      isAdminOverride: isAdminOverride,
+      scoring: MatchScoring.of(
+        StageMode.stageOf(match, _stages),
+        sport: widget.tournament['sport']?.toString(),
+      ),
+      allowTie: tieAllowed(match, _stages),
+      finalSay: isAdminOverride,
     );
     if (score == null || !mounted) return;
     await (isAdminOverride ? _saveScoreAdmin : _submitScoreProposal)(

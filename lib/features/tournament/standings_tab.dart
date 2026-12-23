@@ -635,7 +635,7 @@ class _StandingsTabState extends State<StandingsTab> {
                                 _th("SUŽ.", palette, center: true),
                                 _th(_allowTies ? "W-D-L" : "W-L", palette,
                                     center: true),
-                                _th("SET", palette, center: true),
+                                _th("SANT.", palette, center: true),
                                 _th("TAŠKAI", palette, center: true, isAccent: true),
                               ],
                             ),

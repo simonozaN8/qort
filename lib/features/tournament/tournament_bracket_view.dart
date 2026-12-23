@@ -8,6 +8,7 @@ import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette_extension.dart';
 import '../../core/utils/tournament_bracket_utils.dart';
 import '../../core/widgets/tournament_group_matrix.dart';
+import 'match_scoring.dart';
 
 class CustomScrollBehavior extends MaterialScrollBehavior {
   @override
@@ -1125,15 +1126,15 @@ class _WowBracketCard extends StatelessWidget {
     final p2 = isBye
         ? "BYE (Laisvas)"
         : (p2Name ?? (isWaiting ? "Laukiama..." : "---"));
-    final s1 = int.tryParse(match['score_p1'].toString()) ?? 0;
-    final s2 = int.tryParse(match['score_p2'].toString()) ?? 0;
     final isCompleted = match['status'] == 'completed';
     final winnerId = match['winner_id']?.toString();
 
     final rawDetails = match['match_details'];
     final detailsMap =
         rawDetails is Map ? Map<String, dynamic>.from(rawDetails) : null;
-    String details = detailsMap?['score_str']?.toString() ?? "";
+    final shown = shownScore(
+        match['score_p1'], match['score_p2'], detailsMap?['score_str']);
+    String details = shown.detail ?? "";
     if (details == "BYE") details = "";
 
     Color accentColor = isSpecial ? const Color(0xFFF59E0B) : palette.primary;
@@ -1174,7 +1175,7 @@ class _WowBracketCard extends StatelessWidget {
             children: [
               _playerRow(
                 p1,
-                s1,
+                shown.a,
                 isCompleted && winnerId == match['player1_id']?.toString(),
                 isWaiting || p1Name == null,
                 accentColor,
@@ -1183,7 +1184,7 @@ class _WowBracketCard extends StatelessWidget {
               Divider(height: 1, color: palette.border),
               _playerRow(
                 p2,
-                s2,
+                shown.b,
                 isCompleted && winnerId == match['player2_id']?.toString(),
                 isWaiting || p2Name == null || isBye,
                 accentColor,
@@ -1217,7 +1218,7 @@ class _WowBracketCard extends StatelessWidget {
 
   Widget _playerRow(
     String name,
-    int score,
+    String score,
     bool isWinner,
     bool isPlaceholder,
     Color accentColor,

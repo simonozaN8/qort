@@ -139,7 +139,9 @@ class RotationCard extends StatelessWidget {
       RotationScoreSheet(
         meeting: m,
         finalSay: finalSay,
-        submit: (scores) => service.submit(m.id, scores),
+        userId: userId,
+        submit: (scores) =>
+            service.submit(m.id, scores, sets: m.scoring.sets),
       ),
     );
     if (done == null) return;
@@ -228,51 +230,64 @@ class RotationCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      m.title,
+                      style: primary.copyWith(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (m.tournamentName != null)
+                      Text(
+                        m.tournamentName!,
+                        style: secondary.copyWith(fontSize: 13),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                ),
                 child: Text(
-                  m.title,
-                  style: primary.copyWith(
-                    fontSize: 16,
+                  status,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              Text(
-                status,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
             ],
           ),
-          if (m.tournamentName != null)
-            Text(m.tournamentName!, style: secondary),
-          const SizedBox(height: 6),
-          Text(m.players.map((x) => x.name).join(', '), style: primary),
           if (m.isOpen) ..._time(context, today, mine, secondary, primary),
-          if (mine || organizer || m.games.any((g) => g.score != null)) ...[
-            const SizedBox(height: 12),
-            for (final g in m.games) _game(context, g),
-          ],
+          const SizedBox(height: 12),
+          for (final (i, g) in m.games.indexed) _game(context, i, g),
+          if (m.isOpen && m.scoring.rule != null)
+            Text(
+              m.scoring.rule!,
+              style: secondary.copyWith(fontSize: 13),
+            ),
           if (m.isWaiting && m.confirmUntil != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Rezultatą įvedė ${m.nameOf(m.submittedBy ?? '')}. '
-                'Nepatvirtinus bus užskaityta ${_label(m.confirmUntil!)}.',
-                style: secondary,
-              ),
+            Text(
+              'Rezultatą įvedė ${m.shortNameOf(m.submittedBy ?? '')}. '
+              'Nepatvirtinus bus užskaityta ${_label(m.confirmUntil!)}.',
+              style: secondary,
             ),
           if (m.status == 'disputed')
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                m.disputeReason ?? 'Teisingą rezultatą nuspręs organizatorius.',
-                style: secondary,
-              ),
+            Text(
+              m.disputeReason ?? 'Teisingą rezultatą nuspręs organizatorius.',
+              style: secondary,
             ),
           if (!closed) ..._actions(context, today, mine),
         ],
@@ -366,37 +381,76 @@ class RotationCard extends StatelessWidget {
     ];
   }
 
-  Widget _game(BuildContext context, RotationGame g) {
+  /// Mačas kaip švieslentėje: dvi eilutės, laimėjusi pora paryškinta. Žaidėjo
+  /// pora visada viršuje.
+  Widget _game(BuildContext context, int index, RotationGame g) {
     final p = context.qortPalette;
+    final flip = g.b.contains(userId);
+    final detail = m.detailOf(g);
     final score = g.score;
-    TextStyle style(List<String> side) => TextStyle(
-          color: p.textPrimary,
-          fontSize: 13,
-          height: 1.3,
-          fontWeight:
-              side.contains(userId) ? FontWeight.w700 : FontWeight.normal,
-        );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
+
+    Widget side(List<String> ids, bool a) {
+      final won = score != null &&
+          (a ? score.$1 > score.$2 : score.$2 > score.$1);
+      final color = won || score == null || score.$1 == score.$2
+          ? p.textPrimary
+          : p.textSecondary;
+      return Row(
         children: [
-          Expanded(child: Text(g.a.map(m.nameOf).join('\n'), style: style(g.a))),
-          SizedBox(
-            width: 68,
+          Expanded(
             child: Text(
-              score == null ? '–' : '${score.$1} : ${score.$2}',
-              textAlign: TextAlign.center,
+              m.shortNamesOf(ids),
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: score == null ? p.textSecondary : p.textPrimary,
-                fontWeight: FontWeight.bold,
+                color: color,
+                fontSize: 15,
+                height: 1.5,
+                fontWeight: won ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ),
-          Expanded(
+          if (score == null)
+            Text('–', style: TextStyle(color: p.textSecondary))
+          else
+            for (final (x, y) in detail)
+              SizedBox(
+                width: 30,
+                child: Text(
+                  '${a ? x : y}',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: (a ? x > y : y > x) ? p.textPrimary : p.textSecondary,
+                    fontSize: 17,
+                    fontWeight:
+                        (a ? x > y : y > x) ? FontWeight.w800 : FontWeight.w500,
+                  ),
+                ),
+              ),
+        ],
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.isDark ? p.surfaceElevated : p.background,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 22,
             child: Text(
-              g.b.map(m.nameOf).join('\n'),
-              textAlign: TextAlign.end,
-              style: style(g.b),
+              '${index + 1}',
+              style: TextStyle(color: p.textSecondary, fontSize: 13),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              children: flip
+                  ? [side(g.b, false), side(g.a, true)]
+                  : [side(g.a, true), side(g.b, false)],
             ),
           ),
         ],
@@ -411,67 +465,94 @@ class RotationCard extends StatelessWidget {
         (organizer
             ? m.isOpen || m.status == 'disputed'
             : m.isOpen && m.mode != StageMode.organizer);
-    Widget action(IconData icon, String label, VoidCallback onPressed) =>
+    // Vienas svarbiausias žingsnis – didelis mygtukas, kiti – po juo.
+    final past = m.time != null && !m.time!.isAfter(today);
+    final confirms = m.isWaiting && m.needsConfirm(userId);
+    final proposes = !organizer && mine && m.isOpen && m.playersArrange;
+    final corrects = m.games.any((g) => g.score != null);
+    void enter() => _enter(context, finalSay: decides);
+    final enterLabel = corrects ? 'Taisyti rezultatus' : 'Įvesti rezultatus';
+    final bigPropose =
+        proposes && m.time == null && !m.hasProposal(today);
+    final bigEnter = (enters || decides) &&
+        !bigPropose &&
+        ((m.isOpen && past) || m.status == 'disputed');
+
+    Widget big(IconData icon, String label, VoidCallback onPressed,
+            {Color? color}) =>
+        FilledButton.icon(
+          onPressed: onPressed,
+          icon: Icon(icon, size: 18),
+          label: Text(label),
+          style: FilledButton.styleFrom(
+            backgroundColor: color,
+            minimumSize: const Size.fromHeight(46),
+            textStyle:
+                const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        );
+    Widget small(IconData icon, String label, VoidCallback onPressed) =>
         TextButton.icon(
           onPressed: onPressed,
           icon: Icon(icon, size: 16),
           label: Text(label),
           style: TextButton.styleFrom(
+            foregroundColor: context.qortPalette.textSecondary,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             minimumSize: const Size(0, 44),
           ),
         );
-    final list = [
-      if (m.isWaiting && mine && m.needsConfirm(userId)) ...[
-        action(LucideIcons.check, 'Patvirtinti', () {
-          _run(context, () async {
-            await service.confirm(m.id);
-            return 'Patvirtinta.';
-          });
-        }),
-        action(LucideIcons.alertTriangle, 'Apskųsti', () => _dispute(context)),
-      ],
-      if (m.isOpen) ...[
-        if (!organizer && mine && m.playersArrange)
-          action(
-            LucideIcons.calendarClock,
-            m.time == null
-                ? (m.hasProposal(today) ? 'Siūlyti kitą laiką' : 'Siūlyti laiką')
-                : 'Perkelti',
-            () => _propose(context),
-          ),
-        if (!organizer &&
-            mine &&
-            m.time != null &&
-            (m.time!.isAfter(today) || m.mode != StageMode.organizer))
-          action(
-            LucideIcons.calendarX,
-            m.time!.isAfter(today) ? 'Negaliu žaisti' : 'Susitikimas neįvyko',
-            () => _cancel(context, today),
-          ),
-        if (organizer) ...[
-          action(
-            LucideIcons.calendarClock,
-            m.time == null ? 'Skirti laiką' : 'Keisti laiką',
-            () => _schedule(context),
-          ),
-          if (substitutes.isNotEmpty)
-            action(LucideIcons.userCheck, 'Pakeisti žaidėją',
-                () => _replace(context)),
-        ],
-      ],
-      if (decides || enters)
-        action(
-          LucideIcons.pencil,
-          m.games.any((g) => g.score != null)
-              ? 'Taisyti rezultatus'
-              : 'Įvesti rezultatus',
-          () => _enter(context, finalSay: decides),
+
+    final main = confirms
+        ? big(LucideIcons.check, 'Patvirtinti', () {
+            _run(context, () async {
+              await service.confirm(m.id);
+              return 'Patvirtinta.';
+            });
+          }, color: const Color(0xFF15803D))
+        : bigPropose
+            ? big(LucideIcons.calendarClock, 'Siūlyti laiką',
+                () => _propose(context))
+            : bigEnter
+                ? big(LucideIcons.pencil, enterLabel, enter)
+                : null;
+    final rest = [
+      if (confirms)
+        small(LucideIcons.alertTriangle, 'Apskųsti', () => _dispute(context)),
+      if (proposes && !bigPropose)
+        small(
+          LucideIcons.calendarClock,
+          m.time == null ? 'Siūlyti kitą laiką' : 'Perkelti',
+          () => _propose(context),
         ),
+      if (m.isOpen &&
+          !organizer &&
+          mine &&
+          m.time != null &&
+          (!past || m.mode != StageMode.organizer))
+        small(
+          LucideIcons.calendarX,
+          past ? 'Susitikimas neįvyko' : 'Negaliu žaisti',
+          () => _cancel(context, today),
+        ),
+      if (m.isOpen && organizer) ...[
+        small(
+          LucideIcons.calendarClock,
+          m.time == null ? 'Skirti laiką' : 'Keisti laiką',
+          () => _schedule(context),
+        ),
+        if (substitutes.isNotEmpty)
+          small(LucideIcons.userCheck, 'Pakeisti žaidėją',
+              () => _replace(context)),
+      ],
+      if ((enters || decides) && !bigEnter)
+        small(LucideIcons.pencil, enterLabel, enter),
     ];
-    return list.isEmpty
-        ? const []
-        : [const SizedBox(height: 8), Wrap(children: list)];
+    return [
+      if (main != null || rest.isNotEmpty) const SizedBox(height: 10),
+      ?main,
+      if (rest.isNotEmpty) Wrap(alignment: WrapAlignment.center, children: rest),
+    ];
   }
 }
 

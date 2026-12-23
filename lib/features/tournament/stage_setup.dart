@@ -41,7 +41,7 @@ enum StageKind {
     'Rotating Partners (Besikeičiančios poros)',
     'Besikeičiančios poros',
     'Registruojamasi po vieną. Kas ratą žaidžiama naujame ketverte, kiekvienas '
-        'mačas – su kitu porininku. Taškai asmeniniai.',
+        'mačas – su kitu porininku. Rezultatai asmeniniai.',
   );
 
   const StageKind(this.format, this.title, this.description);
@@ -267,7 +267,7 @@ List<String> describeStage(Map stage, List<Map> stages, StageFlow flow) {
       '${known ? '$players, ' : ''}'
           '${_count(rotationRounds(stage), 'ratas', 'ratai', 'ratų')} po '
           '${_count(rotationDays(stage), 'dieną', 'dienas', 'dienų')}. Kas ratą '
-          'kiekvienas gauna naują ketvertą ir jame žaidžia bent 3 trumpus '
+          'kiekvienas gauna naują ketvertą ir jame žaidžia bent 3 '
           'mačus.',
     StageKind.qualifier =>
       known ? '$players, $matches.' : 'Kiekvienas žaidžia vieną mačą.',
@@ -286,6 +286,9 @@ List<String> describeStage(Map stage, List<Map> stages, StageFlow flow) {
   final up = target('advance_to'), down = target('drop_to');
   final best = stageAdvancing(stage);
   final many = (known ? flow.groups : configured) > 1;
+  final personal = stage['scoring'] == 'sets'
+      ? 'laimėtų mačų dalis'
+      : 'asmeninių taškų vidurkis';
   final String route;
   if (up == null && down == null) {
     route = switch (kind) {
@@ -296,8 +299,8 @@ List<String> describeStage(Map stage, List<Map> stages, StageFlow flow) {
         },
       StageKind.rotating => rotationHasFinal(stage) && rotationRounds(stage) > 1
           ? 'Paskutiniame rate geriausi keturi žaidžia finalą, kitų vietas '
-              'lemia asmeninių taškų vidurkis.'
-          : 'Vietas lemia asmeninių taškų vidurkis.',
+              'lemia $personal.'
+          : 'Vietas lemia $personal.',
       _ => 'Čia turnyras baigiasi, vietas lemia lentelė.',
     };
   } else {
@@ -388,7 +391,7 @@ enum StageTemplate {
   ),
   rotating(
     'Besikeičiančios poros',
-    'Registruojamasi po vieną, porininkas vis kitas, o taškai asmeniniai. '
+    'Registruojamasi po vieną, porininkas vis kitas, o rezultatai asmeniniai. '
         'Tinka tenisui, padeliui, paplūdimio tinkliniui.',
   ),
   ladderFinal(

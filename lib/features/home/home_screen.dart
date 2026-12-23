@@ -28,6 +28,8 @@ import '../profile/user_model.dart';
 import '../tournament/rotation/rotation.dart';
 import '../tournament/rotation/rotation_card.dart';
 import '../tournament/rotation/rotation_service.dart';
+import '../tournament/match_score_dialog.dart';
+import '../tournament/match_scoring.dart';
 import '../tournament/stage_mode.dart';
 import '../../core/push/push_enable_card.dart';
 import '../tournament/tournament_detail_screen.dart';
@@ -365,316 +367,33 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _showDynamicScoreDialog(Map<String, dynamic> match) {
-    List<TextEditingController> p1Ctrls = [TextEditingController()];
-    List<TextEditingController> p2Ctrls = [TextEditingController()];
-    List<TextEditingController> tbCtrls = [TextEditingController()];
-
-    bool iAmP1 = match['player1_id'] == _currentUserId;
-    String myName = "AŠ";
-    String oppName = match['opponent_name'].toString().split(" ").first;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          return AlertDialog(
-            backgroundColor: QortColors.surface,
-            title: Text(
-              "ĮVESTI REZULTATĄ",
-              style: GoogleFonts.bebasNeue(
-                color: QortColors.textPrimary,
-                fontSize: 24,
-                letterSpacing: 1,
-              ),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const SizedBox(width: 25),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          myName,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.blue,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          oppName,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.redAccent,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      const Expanded(flex: 2, child: SizedBox()),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ...List.generate(p1Ctrls.length, (index) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        children: [
-                          Text(
-                            "${index + 1}.",
-                            style: const TextStyle(
-                              color: QortColors.textSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: p1Ctrls[index],
-                              keyboardType: TextInputType.number,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: QortColors.textPrimary,
-                                fontSize: 20,
-                              ),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: QortColors.background,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide.none,
-                                ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 10,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 10),
-                            child: Text(
-                              ":",
-                              style: TextStyle(
-                                color: Colors.grey,
-                                fontSize: 20,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: p2Ctrls[index],
-                              keyboardType: TextInputType.number,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: QortColors.textPrimary,
-                                fontSize: 20,
-                              ),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: QortColors.background,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide.none,
-                                ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 10,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: tbCtrls[index],
-                              keyboardType: TextInputType.text,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                              decoration: InputDecoration(
-                                hintText: "Papildoma",
-                                hintStyle: const TextStyle(
-                                  color: Colors.white30,
-                                  fontSize: 10,
-                                ),
-                                filled: true,
-                                fillColor: QortColors.background,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide.none,
-                                ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 13,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (p1Ctrls.length > 1)
-                            IconButton(
-                              icon: const Icon(
-                                LucideIcons.xCircle,
-                                color: Colors.red,
-                                size: 16,
-                              ),
-                              onPressed: () {
-                                setModalState(() {
-                                  p1Ctrls.removeAt(index);
-                                  p2Ctrls.removeAt(index);
-                                  tbCtrls.removeAt(index);
-                                });
-                              },
-                            ),
-                        ],
-                      ),
-                    );
-                  }),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      setModalState(() {
-                        p1Ctrls.add(TextEditingController());
-                        p2Ctrls.add(TextEditingController());
-                        tbCtrls.add(TextEditingController());
-                      });
-                    },
-                    icon: const Icon(
-                      LucideIcons.plus,
-                      size: 14,
-                      color: Colors.blue,
-                    ),
-                    label: const Text(
-                      "PRIDĖTI SETĄ/KĖLINĮ",
-                      style: TextStyle(color: Colors.blue, fontSize: 12),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.blue.withOpacity(0.5)),
-                    ),
-                  ),
-
-                  // --- NAUJAS MYGTUKAS: ŽAIDIMAS BE REZULTATO ---
-                  const SizedBox(height: 20),
-                  const Divider(color: QortColors.border),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _submitScore(
-                          match,
-                          0,
-                          0,
-                          "Draugiškas (Be rezultato)",
-                          isNoScore: true,
-                        );
-                      },
-                      icon: const Icon(LucideIcons.users, size: 16),
-                      label: const Text(
-                        "ŽAIDĖME BE REZULTATO",
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.orange,
-                        side: const BorderSide(color: Colors.orange),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 15),
-                  const Text(
-                    "Pateikus, varžovas turės patvirtinti rezultatą.",
-                    style: TextStyle(
-                      color: Colors.grey,
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text(
-                  "Atšaukti",
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
-                onPressed: () {
-                  List<String> setScores = [];
-                  List<String> dbSetScores = [];
-                  int totalP1Win = 0;
-                  int totalP2Win = 0;
-
-                  for (int i = 0; i < p1Ctrls.length; i++) {
-                    int s1 = int.tryParse(p1Ctrls[i].text) ?? 0;
-                    int s2 = int.tryParse(p2Ctrls[i].text) ?? 0;
-                    String tb = tbCtrls[i].text.trim();
-                    String tbStr = tb.isNotEmpty ? "($tb)" : "";
-
-                    if (p1Ctrls[i].text.isNotEmpty ||
-                        p2Ctrls[i].text.isNotEmpty) {
-                      if (iAmP1) {
-                        setScores.add("$s1:$s2$tbStr");
-                        dbSetScores.add("$s1:$s2$tbStr");
-                        if (s1 > s2) {
-                          totalP1Win++;
-                        } else if (s2 > s1)
-                          totalP2Win++;
-                      } else {
-                        setScores.add("$s2:$s1$tbStr");
-                        dbSetScores.add("$s2:$s1$tbStr");
-                        if (s2 > s1) {
-                          totalP1Win++;
-                        } else if (s1 > s2)
-                          totalP2Win++;
-                      }
-                    }
-                  }
-
-                  if (dbSetScores.isEmpty) return;
-
-                  Navigator.pop(ctx);
-                  _submitScore(
-                    match,
-                    totalP1Win,
-                    totalP2Win,
-                    dbSetScores.join(", "),
-                  );
-                },
-                child: const Text(
-                  "PATEIKTI",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+  Future<void> _showDynamicScoreDialog(Map<String, dynamic> match) async {
+    final tournament = match['tournaments'];
+    final details = match['match_details'];
+    final config = tournament is Map ? tournament['stages_config'] : null;
+    final stages = config is List ? config : const [];
+    final friendly = match['tournament_id'] == null;
+    final opponent = match['opponent_name']?.toString() ?? 'Varžovas';
+    final first = match['player1_id'] == _currentUserId;
+    final score = await showMatchScoreDialog(
+      context,
+      p1Name: first ? 'Jūs' : opponent,
+      p2Name: first ? opponent : 'Jūs',
+      scoring: MatchScoring.of(
+        StageMode.stageOf(match, stages),
+        sport: (tournament is Map
+                ? tournament['sport']
+                : details is Map
+                    ? details['sport']
+                    : null)
+            ?.toString(),
       ),
+      allowTie: friendly || tieAllowed(match, stages),
+      allowNoScore: friendly,
     );
+    if (score == null || !mounted) return;
+    await _submitScore(match, score.p1, score.p2, score.sets,
+        isNoScore: score == noScore);
   }
 
   void _showError(String msg) {

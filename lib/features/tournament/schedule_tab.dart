@@ -12,6 +12,7 @@ import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
 import '../../core/utils/match_deadline.dart';
 import '../home/match_time_actions.dart';
+import 'match_scoring.dart';
 import 'stage_mode.dart';
 
 class ScheduleTab extends StatefulWidget {
@@ -447,6 +448,8 @@ class _ScheduleTabState extends State<ScheduleTab> {
     final p1Id = match['player1_id'];
     final p2Id = match['player2_id'];
     final p1Name = _getPlayerName(p1Id);
+    final shown = shownScore(match['score_p1'], match['score_p2'],
+        _matchDetailsMap(match['match_details'])?['score_str']);
     final p2Name = _getPlayerName(p2Id);
     final status = match['status'];
 
@@ -746,31 +749,22 @@ class _ScheduleTabState extends State<ScheduleTab> {
                       ? Column(
                           children: [
                             Text(
-                              "${match['score_p1'] ?? 0} - ${match['score_p2'] ?? 0}",
+                              '${shown.a} : ${shown.b}',
                               style: GoogleFonts.bebasNeue(
                                 color: QortModeColors.competition,
                                 fontSize: 26,
                               ),
                             ),
-                            Builder(
-                              builder: (_) {
-                                final details =
-                                    _matchDetailsMap(match['match_details']);
-                                final scoreStr =
-                                    details?['score_str']?.toString();
-                                if (scoreStr == null || scoreStr.isEmpty) {
-                                  return const SizedBox.shrink();
-                                }
-                                return Text(
-                                  scoreStr,
-                                  style: const TextStyle(
-                                    color: Colors.redAccent,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                );
-                              },
-                            ),
+                            if (shown.detail != null)
+                              Text(
+                                shown.detail!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: QortColors.textSecondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                           ],
                         )
                       : Text(

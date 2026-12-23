@@ -7,6 +7,7 @@ import 'package:sporto_projektas/features/admin/match_plan_view.dart';
 import 'package:sporto_projektas/features/admin/organizer_overview.dart';
 import 'package:sporto_projektas/features/admin/stage_settings_card.dart';
 import 'package:sporto_projektas/features/tournament/match_plan.dart';
+import 'package:sporto_projektas/features/tournament/match_scoring.dart';
 import 'package:sporto_projektas/features/tournament/rotation/rotation.dart';
 import 'package:sporto_projektas/features/tournament/rotation/rotation_card.dart';
 import 'package:sporto_projektas/features/tournament/rotation/rotation_service.dart';
@@ -80,8 +81,12 @@ class _Fake extends RotationService {
   @override
   Future<List<RotationStage>> state(String tournamentId) async => stages;
   @override
-  Future<bool> submit(String id, List<(int, int)?> scores) async {
-    log.add('submit $scores');
+  Future<bool> submit(
+    String id,
+    List<List<ScorePair>?> scores, {
+    required bool sets,
+  }) async {
+    log.add('submit $sets $scores');
     return false;
   }
 
@@ -301,12 +306,49 @@ void main() {
     await tester.enterText(fields.at(0), '16');
     await tester.tap(send);
     await tester.pump();
-    expect(find.textContaining('abiejų porų'), findsOneWidget);
+    expect(find.textContaining('1 mačas. Įveskite abiejų'), findsOneWidget);
     await tester.enterText(fields.at(1), '8');
     await tester.tap(send);
     await tester.pumpAndSettle();
-    expect(fake.log, ['submit [(16, 8), null, null]', 'changed']);
+    expect(fake.log, ['submit false [[(16, 8)], null, null]', 'changed']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('setais: atsiranda trečias setas, siunčiami visi', (tester) async {
+    final fake = await card(tester, _meeting({
+      'scoring': const MatchScoring.sets(setsToWin: 2, lastSetTo: 10).toStage(),
+      'games': [
+        {'a': ['a', 'b'], 'b': ['c', 'd'], 's': null},
+      ],
+    }));
+    expect(find.textContaining('Iki 2 laimėtų setų'), findsOneWidget);
+    await tester.tap(find.text('Įvesti rezultatus'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(4));
+    for (final (i, v) in ['6', '3', '4', '6'].indexed) {
+      await tester.enterText(fields.at(i), v);
+      await tester.pump();
+    }
+    expect(fields, findsNWidgets(6));
+    await tester.enterText(fields.at(2), '10');
+    await tester.enterText(fields.at(5), '7');
+    await tester.tap(find.text('Siųsti kitiems patvirtinti'));
+    await tester.pumpAndSettle();
+    expect(fake.log.first, 'submit true [[(6, 4), (3, 6), (10, 7)]]');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('baigtas mačas setais, mano pora viršuje', (tester) async {
+    await card(tester, _meeting({
+      'status': 'completed',
+      'games': [
+        {'a': ['a', 'b'], 'b': ['c', 'd'], 's': [1, 2], 'sets': [[6, 4], [3, 6], [7, 10]]},
+      ],
+    }), user: 'd');
+    final top = tester.getTopLeft(find.text('Cezaris ir Daiva')).dy;
+    expect(top, lessThan(tester.getTopLeft(find.text('Austėja ir Benas')).dy));
+    expect(find.text('10'), findsOneWidget);
   });
 
   testWidgets('tvirtina kiti, ne įvedęs', (tester) async {
@@ -464,6 +506,7 @@ void main() {
             stage: stage,
             stages: [stage],
             flow: StageFlow.of(stage, 12),
+            sport: 'Tenisas',
             started: false,
             closed: false,
             initiallyOpen: true,
@@ -481,6 +524,16 @@ void main() {
     await tester.pump();
     expect((stage['rotation_rounds'], stage['rotation_final']), (4, false));
     expect(find.textContaining('4 ratai po 7 dienas'), findsOneWidget);
+    // Iš pradžių taškais; perjungus – vienas seto dydžio mačas.
+    expect(MatchScoring.of(stage, sport: 'Tenisas').sets, isFalse);
+    await tester.tap(find.text('Taškais, pvz. 16 : 8'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Setais, pagal sporto taisykles').last);
+    await tester.pumpAndSettle();
+    expect((stage['scoring'], stage['sets_to_win'], stage['set_to']),
+        ('sets', 1, 6));
+    expect(find.text('Vienas setas iki 6 geimų.'), findsOneWidget);
+    expect(find.textContaining('laimėtų mačų dalis'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
