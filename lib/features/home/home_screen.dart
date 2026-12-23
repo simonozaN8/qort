@@ -1268,7 +1268,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  if (actionNeeded > 0)
+                  // XP skiriami tik už turnyro mačų kvietimus.
+                  if (unscheduledMatches.any((m) =>
+                      m['tournament_id'] != null && _waitingSince(m) == null))
                     Text(
                       '+10 XP',
                       style: TextStyle(
