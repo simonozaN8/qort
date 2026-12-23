@@ -62,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _unscheduledMatches = [];
   List<dynamic> _myTournaments = [];
   List<RotationMeeting> _rotation = [];
+  Map<String, ({int done, int rounds})> _rotationProgress = const {};
   List<dynamic> _discoverEvents = [];
   int _blitzPoints = 0;
   int _userXp = 0;
@@ -144,6 +145,12 @@ class _HomeScreenState extends State<HomeScreen> {
               .mine()
               .then<List<RotationMeeting>>((r) => r, onError: (_) => _rotation)
           : Future.value(const <RotationMeeting>[]);
+      final progressFuture = widget.currentMode == AppMode.competition
+          ? const RotationService()
+              .progress()
+              .then<Map<String, ({int done, int rounds})>>((r) => r,
+                  onError: (_) => _rotationProgress)
+          : Future.value(_rotationProgress);
 
       final client = Supabase.instance.client;
       final overviewFuture = Future.wait<dynamic>([
@@ -174,6 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
         discoverFuture,
         overviewFuture,
         rotationFuture,
+        progressFuture,
       ]);
       final data = results[0] as HomeDashboardData;
       final discover = results[1] as List<dynamic>;
@@ -205,15 +213,19 @@ class _HomeScreenState extends State<HomeScreen> {
         } catch (_) {}
       }
 
+      final rotationProgress =
+          results[4] as Map<String, ({int done, int rounds})>;
       HomeDashboardData.enrichTournamentProgress(
         myTournaments: data.myTournaments,
         allMatches: data.allMatches,
+        rotation: rotationProgress,
       );
 
       if (mounted && loadId == _loadId) {
         setState(() {
           _myTournaments = data.myTournaments;
           _rotation = results[3] as List<RotationMeeting>;
+          _rotationProgress = rotationProgress;
           _confirmedMatches = data.confirmedMatches;
           _incomingProposals = data.incomingProposals;
           _unscheduledMatches = data.unscheduledMatches;

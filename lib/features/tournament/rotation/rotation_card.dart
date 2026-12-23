@@ -25,7 +25,6 @@ class RotationCard extends StatelessWidget {
     required this.userId,
     required this.onChanged,
     this.organizer = false,
-    this.helper = false,
     this.closed = false,
     this.substitutes = const {},
     this.venueType = 'Aikštelė',
@@ -40,8 +39,6 @@ class RotationCard extends StatelessWidget {
   /// Rodoma organizatoriaus pulte (ir padėjėjui).
   final bool organizer;
 
-  /// Padėjėjas savo paties grupėje yra žaidėjas.
-  final bool helper;
   final bool closed;
 
   /// Turnyro dalyviai, kuriais galima pakeisti: id → vardas.
@@ -408,9 +405,12 @@ class RotationCard extends StatelessWidget {
   }
 
   List<Widget> _actions(BuildContext context, DateTime today, bool mine) {
-    // Padėjėjas savo grupės rezultatą veda kaip žaidėjas.
-    final decides = organizer && !(helper && mine);
-    final plays = mine && m.mode != StageMode.organizer;
+    // Savo grupės rezultatą organizatorius veda kaip žaidėjas: tvirtina kiti.
+    final decides = organizer && !mine;
+    final enters = mine &&
+        (organizer
+            ? m.isOpen || m.status == 'disputed'
+            : m.isOpen && m.mode != StageMode.organizer);
     Widget action(IconData icon, String label, VoidCallback onPressed) =>
         TextButton.icon(
           onPressed: onPressed,
@@ -460,7 +460,7 @@ class RotationCard extends StatelessWidget {
                 () => _replace(context)),
         ],
       ],
-      if (decides || (plays && m.isOpen))
+      if (decides || enters)
         action(
           LucideIcons.pencil,
           m.games.any((g) => g.score != null)

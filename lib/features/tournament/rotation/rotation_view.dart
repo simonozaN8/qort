@@ -300,7 +300,6 @@ class _RotationViewState extends State<RotationView> {
         meeting: m,
         userId: widget.userId,
         organizer: widget.organizer,
-        helper: widget.helper,
         closed: widget.closed,
         substitutes: widget.substitutes,
         venueType: widget.venueType,

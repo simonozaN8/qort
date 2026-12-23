@@ -24,6 +24,18 @@ class RotationService {
     ];
   }
 
+  /// Kiek ratų baigta mano turnyruose, pagal turnyro id.
+  Future<Map<String, ({int done, int rounds})>> progress() async {
+    final rows = await _client.rpc('my_rotation_progress') as Map;
+    return {
+      for (final e in rows.entries)
+        e.key.toString(): (
+          done: (e.value['done'] as num).toInt(),
+          rounds: (e.value['rounds'] as num).toInt(),
+        ),
+    };
+  }
+
   Future<void> start(String tournamentId, String stage, {required bool replace}) =>
       _client.rpc('rotation_start', params: {
         'p_tournament_id': tournamentId,

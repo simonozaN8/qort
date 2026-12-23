@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sporto_projektas/core/services/match_proposal_service.dart';
+import 'package:sporto_projektas/core/services/home_dashboard_service.dart';
 import 'package:sporto_projektas/core/utils/tournament_format_utils.dart';
 import 'package:sporto_projektas/features/admin/match_plan_view.dart';
 import 'package:sporto_projektas/features/admin/organizer_overview.dart';
@@ -124,7 +125,6 @@ void main() {
     Map<String, dynamic> meeting, {
     String user = 'a',
     bool organizer = false,
-    bool helper = false,
   }) async {
     final fake = _Fake();
     await show(
@@ -134,7 +134,6 @@ void main() {
           meeting: RotationMeeting(meeting),
           userId: user,
           organizer: organizer,
-          helper: helper,
           substitutes: const {'a': 'Austėja', 'z': 'Zita'},
           service: fake,
           now: _now,
@@ -352,11 +351,59 @@ void main() {
     expect(fake.log.first, 'replace b z');
   });
 
-  testWidgets('padėjėjas savo grupėje – žaidėjas', (tester) async {
+  testWidgets('organizatorius ar padėjėjas savo grupėje tvirtina', (tester) async {
     await card(tester, _meeting({'status': 'waiting', 'submitted_by': 'b'}),
-        organizer: true, helper: true);
+        organizer: true);
     expect(find.text('Įvesti rezultatus'), findsNothing);
     expect(find.text('Patvirtinti'), findsOneWidget);
+  });
+
+  testWidgets('organizatorius savo grupėje – žaidėjas', (tester) async {
+    final fake = await card(tester, _meeting(), organizer: true);
+    expect(find.text('Skirti laiką'), findsOneWidget);
+    await tester.tap(find.text('Įvesti rezultatus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Siųsti kitiems patvirtinti'), findsOneWidget);
+    expect(find.text('Išsaugoti rezultatus'), findsNothing);
+    expect(fake.log, isEmpty);
+
+    Future<int> buttons(String status, String user) async {
+      await tester.pumpWidget(const SizedBox());
+      await card(
+        tester,
+        _meeting({
+          'status': status,
+          'games': [
+            {'a': ['a', 'b'], 'b': ['c', 'd'], 's': [16, 8]},
+          ],
+        }),
+        user: user,
+        organizer: true,
+      );
+      return find.text('Taisyti rezultatus').evaluate().length;
+    }
+
+    expect(await buttons('completed', 'a'), 0);
+    expect(await buttons('waiting', 'a'), 0);
+    expect(await buttons('disputed', 'a'), 1);
+    expect(await buttons('completed', 'org'), 1);
+  });
+
+  test('pradžios lange rodomi baigti ratai', () {
+    Map<String, dynamic> shown(Map<String, ({int done, int rounds})> r) {
+      final row = <String, dynamic>{
+        'tournament_id': 't',
+        'tournaments': {'stages_config': [_config]},
+      };
+      HomeDashboardData.enrichTournamentProgress(
+          myTournaments: [row], allMatches: const [], rotation: r);
+      return row;
+    }
+
+    final half = shown({'t': (done: 1, rounds: 2)});
+    expect(half['calculated_progress'], 0.5);
+    expect(half['status_text'], 'Baigta ratų: 1 iš 2');
+    expect(shown(const {})['calculated_progress'], 0.0);
   });
 
   testWidgets('ratai, mano grupė ir kitas ratas', (tester) async {

@@ -74,6 +74,7 @@ class HomeDashboardData {
   static void enrichTournamentProgress({
     required List<dynamic> myTournaments,
     required List<dynamic> allMatches,
+    Map<String, ({int done, int rounds})> rotation = const {},
   }) {
     for (final t in myTournaments) {
       final tData = t['tournaments'];
@@ -126,8 +127,13 @@ class HomeDashboardData {
           prog = completedM / totalM;
           statText = "Sužaista $completedM/$totalM";
         } else if (hasRotation(tData['stages_config'])) {
-          // Grupių eiga rodoma atskirai, „Mano grupės“.
-          statText = "Besikeičiančios poros";
+          final r = rotation['$tId'];
+          if (r == null || r.rounds == 0) {
+            statText = "Besikeičiančios poros";
+          } else {
+            prog = (r.done / r.rounds).clamp(0.0, 1.0);
+            statText = "Baigta ratų: ${r.done} iš ${r.rounds}";
+          }
         } else {
           statText = "Laukiama tvarkaraščio";
         }
