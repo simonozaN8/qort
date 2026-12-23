@@ -152,6 +152,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   /// Bendras pranešimų skaičius
   int get _totalCount => _teamInvitations.length + _userNotifications.length;
 
+  Future<void> _markRead(Map<String, dynamic> notif) async {
+    try {
+      await Supabase.instance.client
+          .from('user_notifications')
+          .update({'read_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('id', notif['id']);
+      if (mounted) _loadAll();
+    } catch (e) {
+      debugPrint('Nepavyko pažymėti pranešimo: $e');
+    }
+  }
+
   /// Ginčas ir paskyrimas padėjėju atidaro pultą, kiti pranešimai — turnyro
   /// mačus.
   Future<void> _openTournamentNotification(Map<String, dynamic> notif) async {
@@ -324,7 +336,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         child: InkWell(
           onTap: opensTournament
               ? () => _openTournamentNotification(notif)
-              : null,
+              : () => _markRead(notif),
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.all(16),
@@ -383,6 +395,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         LucideIcons.chevronRight,
                         color: QortColors.textSecondary,
                         size: 18,
+                      )
+                    else
+                      IconButton(
+                        icon: const Icon(LucideIcons.check, size: 18),
+                        color: QortColors.textSecondary,
+                        tooltip: 'Perskaityta',
+                        onPressed: () => _markRead(notif),
                       ),
                   ],
                 ),
