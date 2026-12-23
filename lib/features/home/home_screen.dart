@@ -23,6 +23,7 @@ import 'home_discover_section.dart';
 import 'home_live_widgets.dart';
 import 'match_invite_card.dart';
 import 'match_invite_sheet.dart';
+import 'match_time_actions.dart';
 import '../profile/user_model.dart';
 import '../tournament/stage_mode.dart';
 import '../../core/push/push_enable_card.dart';
@@ -336,32 +337,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _showError(
         "Nepavyko pateikti skundo: ${e is PostgrestException ? e.message : e}",
       );
-    }
-  }
-
-  Future<void> _extendMatch(Map<String, dynamic> match) async {
-    setState(() => _isLoading = true);
-    try {
-      await Supabase.instance.client
-          .from('matches')
-          .update({
-            'scheduled_time': null,
-            'match_date': null,
-            'status': 'pending',
-          })
-          .eq('id', match['id']);
-
-      await Supabase.instance.client.from('match_chat').insert({
-        'match_id': match['id'],
-        'user_id': _currentUserId,
-        'content':
-            "⚠️ Nespėjome sužaisti. Reikia derinti naują laiką pratęsimui.",
-      });
-
-      _showSuccess("Mačo laikas anuliuotas pratęsimui.");
-      _loadDashboardData();
-    } catch (e) {
-      _showError("Klaida: $e");
     }
   }
 
@@ -985,6 +960,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
 
+                      MatchTimeActions(
+                        match: match,
+                        userId: _currentUserId,
+                        opponentName:
+                            match['opponent_name']?.toString() ?? 'Varžovas',
+                        deadline: match['deadline'] as DateTime?,
+                        canReportMissed: canEnterScore,
+                        onChanged: _reload,
+                      ),
+
                       if (canEnterScore || isPlayedWaiting) ...[
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1011,16 +996,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                       fontWeight: FontWeight.w600,
                                       fontSize: 13,
                                     ),
-                                  ),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () => _extendMatch(match),
-                                child: Text(
-                                  'Pratęsti',
-                                  style: TextStyle(
-                                    color: Colors.orange.shade300,
-                                    fontSize: 12,
                                   ),
                                 ),
                               ),
@@ -1436,6 +1411,8 @@ class _HomeScreenState extends State<HomeScreen> {
         .where((m) => m['tournament_id'] == null)
         .toList();
 
+    final friendlyUnscheduled =
+        _unscheduledMatches.where((m) => m['tournament_id'] == null).toList();
     final totalSparrings = _sparringPlayed;
     final sparringWins = _sparringWins;
 
@@ -1524,6 +1501,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: _inviteCard(m),
             );
           }),
+          const SizedBox(height: 20),
+        ],
+
+        if (friendlyUnscheduled.isNotEmpty) ...[
+          _multiInviteCard(context, friendlyUnscheduled),
           const SizedBox(height: 20),
         ],
 

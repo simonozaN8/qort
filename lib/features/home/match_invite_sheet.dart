@@ -23,7 +23,8 @@ class MatchInviteSheet extends StatefulWidget {
   });
 
   /// `id`, `opponent_name`, `tournament_name`, `deadline` ir, jei kvietimas
-  /// jau išsiųstas, `waiting_since` (pasiūlytas laikas).
+  /// jau išsiųstas, `waiting_since` (pasiūlytas laikas). Perkeliant suderintą
+  /// mačą — dar `current_time` ir `current_location`.
   final List<Map<String, dynamic>> matches;
   final SendInvites send;
 
@@ -53,7 +54,16 @@ class _MatchInviteSheetState extends State<MatchInviteSheet> {
   late final Set<String> _selected = {
     if (widget.matches.length == 1) widget.matches.single['id'].toString(),
   };
-  final _location = TextEditingController();
+  late final _location = TextEditingController(
+    text: widget.matches.length == 1
+        ? widget.matches.single['current_location']?.toString()
+        : null,
+  );
+
+  /// Perkeliamo mačo sutartas laikas.
+  late final String? _current = widget.matches.length == 1
+      ? widget.matches.single['current_time']?.toString()
+      : null;
   DateTime? _date;
   TimeOfDay? _time;
   bool _busy = false;
@@ -168,7 +178,7 @@ class _MatchInviteSheetState extends State<MatchInviteSheet> {
             children: [
               Expanded(
                 child: Text(
-                  'Kviesti žaisti',
+                  _current == null ? 'Kviesti žaisti' : 'Perkelti mačą',
                   style: TextStyle(
                     color: p.textPrimary,
                     fontSize: 20,
@@ -192,6 +202,12 @@ class _MatchInviteSheetState extends State<MatchInviteSheet> {
             Text(
               'Laiką gauna pirmas priėmęs varžovas, kitiems kvietimas '
               'atšaukiamas.',
+              style: secondary,
+            ),
+          if (_current != null)
+            Text(
+              'Kol varžovas nesutiko, galioja sutartas laikas: '
+              '${DateFormat('MM-dd HH:mm').format(DateTimeUtils.fromIso(_current))}.',
               style: secondary,
             ),
           const SizedBox(height: 8),

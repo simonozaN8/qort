@@ -11,6 +11,7 @@ import '../../core/services/match_auto_activate_service.dart';
 import '../../core/utils/datetime_utils.dart';
 import '../../core/widgets/qort_form_help.dart';
 import '../../core/utils/match_deadline.dart';
+import '../home/match_time_actions.dart';
 import 'stage_mode.dart';
 
 class ScheduleTab extends StatefulWidget {
@@ -806,6 +807,23 @@ class _ScheduleTabState extends State<ScheduleTab> {
               ],
             ),
           ),
+
+          if (MatchTimeActions.applies(match, widget.currentUserId))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: MatchTimeActions(
+                match: match,
+                userId: widget.currentUserId,
+                opponentName: isMeP1 ? p2Name : p1Name,
+                deadline: matchDeadline(
+                  match,
+                  stages: widget.stages,
+                  tournamentEnd: widget.tournamentEnd,
+                ),
+                canReportMissed: mode != StageMode.organizer,
+                onChanged: () => widget.onMatchesActivated?.call(),
+              ),
+            ),
 
           if (status != 'completed' && status != 'cancelled' && !widget.isAdmin)
             Container(

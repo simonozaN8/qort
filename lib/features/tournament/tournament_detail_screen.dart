@@ -174,7 +174,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       const matchesSelect =
           'id, tournament_id, stage, round, match_num, group_name, '
           'player1_id, player2_id, status, score_p1, score_p2, winner_id, '
-          'scheduled_time, venue_name, location_name, match_details, '
+          'scheduled_time, match_date, agreed_time, location, venue_name, '
+          'location_name, is_proposal_active, proposer_id, proposed_date, '
+          'match_details, '
           'submitted_at, updated_at, submitter_id';
 
       final futures = <Future<dynamic>>[
@@ -315,7 +317,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
           .select(
             'id, tournament_id, stage, round, match_num, group_name, '
             'player1_id, player2_id, status, score_p1, score_p2, winner_id, '
-            'scheduled_time, venue_name, location_name, match_details, '
+            'scheduled_time, match_date, agreed_time, location, venue_name, '
+          'location_name, is_proposal_active, proposer_id, proposed_date, '
+          'match_details, '
             'submitted_at, updated_at, submitter_id',
           )
           .eq('tournament_id', tId)

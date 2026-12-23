@@ -76,6 +76,21 @@ class MatchProposalService {
     );
   }
 
+  /// Atšaukia sutartą laiką. `false` — laiką skyrė organizatorius, todėl tik
+  /// pranešta jam. [when] — laikas, kurį vartotojas matė.
+  static Future<bool> cancel({
+    required String matchId,
+    required String reason,
+    required String when,
+  }) async {
+    final result = await _client.rpc('cancel_match_time', params: {
+      'p_match_id': matchId,
+      'p_reason': reason,
+      'p_when': when,
+    }) as Map;
+    return result['state'] == 'cancelled';
+  }
+
   /// Man (ar mano komandai) skirti kvietimai.
   static Future<List<Map<String, dynamic>>> mine() async {
     final rows = await _client.rpc('my_match_invites') as List;

@@ -105,7 +105,8 @@ BEGIN
   r := public.send_match_invites(ARRAY[pg_temp.i('bc')], pg_temp.w(1,18) + interval '30 min', 'X');
   PERFORM pg_temp.ok(r->'skipped'->0->>'reason' = 'busy', 'užimtas ' || r::text);
   r := public.send_match_invites(ARRAY[pg_temp.i('ab')], pg_temp.w(2,18), 'X');
-  PERFORM pg_temp.ok(r->'skipped'->0->>'reason' = 'has_time', 'jau suderinta ' || r::text);
+  -- Nuo 20261222000018 suderintą mačą galima siūlyti perkelti.
+  PERFORM pg_temp.ok(r->>'sent' = '1', 'siūlo perkelti ' || r::text);
 END$$;
 
 -- 3. C atmeta, siūlo kitą; A priimti užimtu laiku negali.

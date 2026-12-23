@@ -213,7 +213,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => const {'match_dispute', 'tournament_helper'}
+          builder: (_) => const {'match_dispute', 'tournament_helper', 'match_absence'}
                   .contains(notif['type'])
               ? AdminTournamentControlScreen(
                   tournament: Map<String, dynamic>.from(tRow as Map),

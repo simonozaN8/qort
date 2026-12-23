@@ -37,6 +37,9 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
 
   Map<String, dynamic> get invite => widget.invite;
 
+  /// Jau sutartas laikas, kai varžovas siūlo jį perkelti.
+  String? get _current => invite['current_time']?.toString();
+
   Future<void> _answer(bool accept) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
@@ -52,8 +55,11 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
       messenger.showSnackBar(SnackBar(
         content: Text(switch (state) {
           InviteAnswer.accepted =>
-            'Mačas suderintas!${xp > 0 ? ' +$xp XP' : ''}',
-          InviteAnswer.rejected => 'Kvietimas atmestas.',
+            '${_current == null ? 'Mačas suderintas!' : 'Mačas perkeltas!'}'
+                '${xp > 0 ? ' +$xp XP' : ''}',
+          InviteAnswer.rejected => _current == null
+              ? 'Kvietimas atmestas.'
+              : 'Lieka sutartas laikas.',
           InviteAnswer.waiting => 'Atsakymas įrašytas. Laukiame komandos.',
         }),
         action: state == InviteAnswer.rejected && invite['can_counter'] == true
@@ -68,6 +74,7 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
                         'id': invite['match_id'],
                         'opponent_name': invite['opponent_name'],
                         'tournament_name': invite['tournament_name'],
+                        'current_time': _current,
                       },
                     ],
                     onSent: changed,
@@ -104,7 +111,9 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
             children: [
               Expanded(
                 child: Text(
-                  '${invite['opponent_name']} kviečia žaisti',
+                  _current == null
+                      ? '${invite['opponent_name']} kviečia žaisti'
+                      : '${invite['opponent_name']} siūlo perkelti mačą',
                   style: TextStyle(
                     color: p.textPrimary,
                     fontSize: 16,
@@ -112,7 +121,7 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
                   ),
                 ),
               ),
-              if (invite['tournament_id'] != null)
+              if (invite['tournament_id'] != null && _current == null)
                 Text('+20 XP', style: secondary),
             ],
           ),
@@ -122,6 +131,15 @@ class _MatchInviteCardState extends State<MatchInviteCard> {
           const SizedBox(height: 6),
           _line(LucideIcons.mapPin,
               invite['proposed_location']?.toString() ?? 'Aikštelė nenurodyta'),
+          if (_current != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Dabar sutarta: '
+              '${DateFormat('MM-dd HH:mm').format(DateTimeUtils.fromIso(_current!))}. '
+              'Kol neatsakėte, galioja šis laikas.',
+              style: secondary,
+            ),
+          ],
           if (isTeam) ...[
             const SizedBox(height: 10),
             Text(
