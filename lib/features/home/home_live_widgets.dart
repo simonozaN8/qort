@@ -292,7 +292,7 @@ _HeroCopy _copyForMode(
         'TRENIRUOTĖS',
         isNewUser ? 'Pradėk nuo\natviro mačo' : 'Rask varžovą\nsavo lygiu',
         matches > 0
-            ? '$matches suderinti ${ltPlural(matches, 'mačas', 'mačai', 'mačų')} • atviri skelbimai'
+            ? '$matches ${ltPlural(matches, 'suderintas mačas', 'suderinti mačai', 'suderintų mačų')} • atviri skelbimai'
             : 'Skelbk arba priimk atvirą mačą',
       );
     case AppMode.blitz:
@@ -308,7 +308,7 @@ _HeroCopy _copyForMode(
             ? 'Reikia tavo\nveiksmo'
             : (isNewUser ? 'Pradėk nuo\nturnyro' : 'Tavo sezonas\ntęsiasi'),
         matches > 0
-            ? '$matches artimiausi ${ltPlural(matches, 'mačas', 'mačai', 'mačų')}'
+            ? '$matches ${ltPlural(matches, 'artimiausias mačas', 'artimiausi mačai', 'artimiausių mačų')}'
                 '${actions > 0 ? ' • $actions ${ltPlural(actions, 'veiksmas', 'veiksmai', 'veiksmų')} laukia' : ''}'
             : (actions > 0
                 ? '$actions ${ltPlural(actions, 'veiksmas', 'veiksmai', 'veiksmų')} laukia tavo sprendimo'

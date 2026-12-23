@@ -17,6 +17,9 @@ class NotificationBell extends StatefulWidget {
 
   const NotificationBell({super.key, this.color, this.iconSize = 22});
 
+  /// Pasikeičia atėjus ar perskaičius pranešimą ir grįžus į programą.
+  static final changes = ValueNotifier<int>(0);
+
   @override
   State<NotificationBell> createState() => _NotificationBellState();
 }
@@ -25,11 +28,14 @@ class _NotificationBellState extends State<NotificationBell> {
   int _unreadCount = 0;
   bool _isLoading = false;
   RealtimeChannel? _channel;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     _loadCount();
+    // Telefone, kol programa fone, ryšys nutrūksta ir pranešimai praleidžiami.
+    _lifecycle = AppLifecycleListener(onResume: _onChange);
     final myId = Supabase.instance.client.auth.currentUser?.id;
     if (myId == null) return;
     // Naujas pranešimas (pvz. reikia patvirtinti rezultatą) matomas iškart.
@@ -44,13 +50,19 @@ class _NotificationBellState extends State<NotificationBell> {
             column: 'user_id',
             value: myId,
           ),
-          callback: (_) => _loadCount(),
+          callback: (_) => _onChange(),
         )
         .subscribe();
   }
 
+  void _onChange() {
+    _loadCount();
+    NotificationBell.changes.value++;
+  }
+
   @override
   void dispose() {
+    _lifecycle.dispose();
     final channel = _channel;
     if (channel != null) Supabase.instance.client.removeChannel(channel);
     super.dispose();

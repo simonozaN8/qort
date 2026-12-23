@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -10,6 +12,7 @@ import '../../core/utils/datetime_utils.dart';
 import '../../core/utils/lt_plural.dart';
 import '../../core/utils/match_deadline.dart';
 import '../../core/widgets/match_dispute_dialog.dart';
+import '../../core/theme/notification_bell.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -72,9 +75,28 @@ class _HomeScreenState extends State<HomeScreen> {
       _unscheduledMatches.isEmpty &&
       _myTournaments.isEmpty;
 
+  Timer? _refreshTimer;
+  int _loadId = 0;
+
+  /// Keli pranešimai iš eilės atnaujina ekraną vieną kartą.
+  void _onNotification() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) _loadDashboardData(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    NotificationBell.changes.removeListener(_onNotification);
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    NotificationBell.changes.addListener(_onNotification);
     _currentUserId = Supabase.instance.client.auth.currentUser?.id;
     if (widget.currentMode == AppMode.competition ||
         widget.currentMode == AppMode.training ||
@@ -97,9 +119,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadDashboardData() async {
+  /// [silent] — be krovimo ženklo, kai atnaujinama ne vartotojo prašymu.
+  Future<void> _loadDashboardData({bool silent = false}) async {
     if (_currentUserId == null) return;
-    setState(() => _isLoading = true);
+    final loadId = ++_loadId;
+    if (!silent) setState(() => _isLoading = true);
 
     try {
       final dashboardFuture = HomeDashboardService.load(_currentUserId!);
@@ -173,7 +197,7 @@ class _HomeScreenState extends State<HomeScreen> {
         allMatches: data.allMatches,
       );
 
-      if (mounted) {
+      if (mounted && loadId == _loadId) {
         setState(() {
           _myTournaments = data.myTournaments;
           _confirmedMatches = data.confirmedMatches;
@@ -194,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       debugPrint("Klaida kraunant Dashboard: $e");
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && loadId == _loadId) setState(() => _isLoading = false);
     }
   }
 
@@ -738,8 +762,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _unscheduledMatches.isNotEmpty) ...[
                 _sectionHeader(
                   'Reikia dėmesio',
-                  count: _incomingProposals.length +
-                      (_unscheduledMatches.isNotEmpty ? 1 : 0),
+                  count: _actionCount,
                   accent: Colors.orange,
                 ),
                 const SizedBox(height: 8),
@@ -1214,6 +1237,11 @@ class _HomeScreenState extends State<HomeScreen> {
         invite: invite,
         onChanged: _reload,
       );
+
+  /// Ko laukiama iš šio žmogaus: savo išsiųsti kvietimai neskaičiuojami.
+  int get _actionCount =>
+      _incomingProposals.length +
+      (_unscheduledMatches.any((m) => _waitingSince(m) == null) ? 1 : 0);
 
   /// Išsiųstas ir dar galiojantis savo kvietimas.
   static String? _waitingSince(dynamic m) {
@@ -1700,8 +1728,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required Color accentColor,
     required List<Widget> children,
   }) {
-    final actionCount = _incomingProposals.length +
-        (_unscheduledMatches.isNotEmpty ? 1 : 0);
+    final actionCount = _actionCount;
 
     return HomeLiveScaffold(
       mode: widget.currentMode,
@@ -1765,8 +1792,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Greita santrauka — matoma ir PC (platus ekranas), ne tik „pakeistos spalvos“.
   Widget _homeSummaryStrip(BuildContext context) {
-    final actionCount = _incomingProposals.length +
-        (_unscheduledMatches.isNotEmpty ? 1 : 0);
+    final actionCount = _actionCount;
     final matchCount = _confirmedMatches.length;
     final tourneyCount = _myTournaments.length;
 
