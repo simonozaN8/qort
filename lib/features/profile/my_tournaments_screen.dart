@@ -5,7 +5,9 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/event_organizer_policy.dart';
+import '../../core/services/tournament_helper_service.dart';
 import '../../core/theme/qort_colors.dart';
+import '../admin/admin_tournament_control_screen.dart';
 import '../admin/tournament_draft_preview_screen.dart';
 import '../tournament/event_detail_screen.dart';
 
@@ -20,6 +22,9 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   List<Map<String, dynamic>> _events = [];
+
+  /// Kitų organizatorių turnyrai, kuriuos vartotojas padeda vesti.
+  List<Map<String, dynamic>> _helping = [];
   bool _loading = true;
 
   static const _tabs = [
@@ -55,15 +60,22 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
         return;
       }
 
-      final data = await Supabase.instance.client
-          .from('events')
-          .select('*, tournaments(*)')
-          .eq('owner_id', userId)
-          .order('created_at', ascending: false);
+      final (data, helping) = await (
+        Supabase.instance.client
+            .from('events')
+            .select('*, tournaments(*)')
+            .eq('owner_id', userId)
+            .order('created_at', ascending: false)
+            .then((rows) => rows),
+        // Be šio sąrašo savi turnyrai vis tiek turi būti matomi.
+        TournamentHelperService.helping(userId)
+            .onError((_, _) => <Map<String, dynamic>>[]),
+      ).wait;
 
       if (mounted) {
         setState(() {
-          _events = List<Map<String, dynamic>>.from(data as List);
+          _events = List<Map<String, dynamic>>.from(data);
+          _helping = helping;
           _loading = false;
         });
       }
@@ -79,6 +91,56 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
         .where((e) => e['approval_status']?.toString() == filter)
         .toList();
   }
+
+  Future<void> _openConsole(Map<String, dynamic> tournament) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AdminTournamentControlScreen(tournament: tournament),
+      ),
+    );
+    if (mounted) _loadMyEvents();
+  }
+
+  Widget _consoleButton(Map<String, dynamic> tournament, String label) =>
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => _openConsole(tournament),
+          icon: const Icon(LucideIcons.clipboardList, size: 16),
+          label: Text(label),
+        ),
+      );
+
+  Widget _helpingCard(Map<String, dynamic> t) => Card(
+        color: QortColors.surface,
+        margin: const EdgeInsets.only(bottom: 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: QortColors.border),
+        ),
+        child: ListTile(
+          title: Text(
+            t['name']?.toString() ?? 'Turnyras',
+            style: const TextStyle(
+              color: QortColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            'Padedate vesti · ${_formatDate(t['start_date'])}',
+            style: const TextStyle(
+              color: QortColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          trailing: const Icon(
+            LucideIcons.chevronRight,
+            color: QortColors.textSecondary,
+          ),
+          onTap: () => _openConsole(t),
+        ),
+      );
 
   void _openEvent(Map<String, dynamic> event) {
     final id = event['id']?.toString();
@@ -129,6 +191,7 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredEvents;
+    final helping = _tabController.index == 0 ? _helping : const [];
 
     return Scaffold(
       backgroundColor: QortColors.background,
@@ -158,7 +221,7 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
           ? const Center(
               child: CircularProgressIndicator(color: Color(0xFFEAB308)),
             )
-          : filtered.isEmpty
+          : filtered.isEmpty && helping.isEmpty
               ? Center(
                   child: Text(
                     'Turnyrų nėra',
@@ -170,9 +233,19 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
                   color: const Color(0xFFEAB308),
                   child: ListView.builder(
                     padding: const EdgeInsets.all(16),
-                    itemCount: filtered.length,
+                    itemCount: helping.length + filtered.length,
                     itemBuilder: (context, index) {
-                      final event = filtered[index];
+                      if (index < helping.length) {
+                        return _helpingCard(helping[index]);
+                      }
+                      final event = filtered[index - helping.length];
+                      final tournaments = [
+                        if (event['approval_status'] ==
+                            EventOrganizerPolicy.approvalApproved)
+                          ...List<Map<String, dynamic>>.from(
+                            event['tournaments'] as List? ?? const [],
+                          ),
+                      ];
                       final (badgeColor, badgeLabel) = _statusBadge(
                         event['approval_status']?.toString(),
                       );
@@ -232,6 +305,15 @@ class _MyTournamentsScreenState extends State<MyTournamentsScreen>
                                     ),
                                   ),
                                 ),
+                                // Be šito organizatorius be admino teisių
+                                // pulto neturėtų kaip atidaryti.
+                                for (final t in tournaments)
+                                  _consoleButton(
+                                    t,
+                                    tournaments.length == 1
+                                        ? 'Valdymo pultas'
+                                        : 'Pultas: ${t['name'] ?? 'Turnyras'}',
+                                  ),
                               ],
                             ),
                           ),

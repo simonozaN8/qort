@@ -152,7 +152,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   /// Bendras pranešimų skaičius
   int get _totalCount => _teamInvitations.length + _userNotifications.length;
 
-  /// Ginčas atidaro organizatoriaus pultą, kiti pranešimai — turnyro mačus.
+  /// Ginčas ir paskyrimas padėjėju atidaro pultą, kiti pranešimai — turnyro
+  /// mačus.
   Future<void> _openTournamentNotification(Map<String, dynamic> notif) async {
     try {
       final supabase = Supabase.instance.client;
@@ -183,7 +184,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => notif['type'] == 'match_dispute'
+          builder: (_) => const {'match_dispute', 'tournament_helper'}
+                  .contains(notif['type'])
               ? AdminTournamentControlScreen(
                   tournament: Map<String, dynamic>.from(tRow as Map),
                 )

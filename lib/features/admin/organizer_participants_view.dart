@@ -58,6 +58,7 @@ class OrganizerParticipantsView extends StatefulWidget {
     required this.onRemindPayment,
     required this.onDivisions,
     this.initialDivision,
+    this.helper = false,
   });
 
   final OrganizerOverview overview;
@@ -75,6 +76,9 @@ class OrganizerParticipantsView extends StatefulWidget {
   final ValueChanged<List<Map<String, dynamic>>> onRemindPayment;
   final VoidCallback onDivisions;
   final String? initialDivision;
+
+  /// Padėjėjas sąrašą tik peržiūri, mokėjimų nemato.
+  final bool helper;
 
   @override
   State<OrganizerParticipantsView> createState() =>
@@ -129,7 +133,8 @@ class _OrganizerParticipantsViewState extends State<OrganizerParticipantsView> {
             if (f == widget.filter ||
                 f == ParticipantFilter.all ||
                 lists[f]!.isNotEmpty)
-              (f, f.label, lists[f]!.length),
+              if (!widget.helper || f != ParticipantFilter.unpaid)
+                (f, f.label, lists[f]!.length),
         ],
         selected: widget.filter,
         onSelected: widget.onFilter,
@@ -150,7 +155,8 @@ class _OrganizerParticipantsViewState extends State<OrganizerParticipantsView> {
             label: Text('Priminti apie mokestį visiems: ${shown.length}'),
           ),
         ),
-      if (widget.filter == ParticipantFilter.withoutDivision &&
+      if (!widget.helper &&
+          widget.filter == ParticipantFilter.withoutDivision &&
           lists[ParticipantFilter.withoutDivision]!.isNotEmpty)
         Align(
           alignment: Alignment.centerLeft,
@@ -205,11 +211,12 @@ class _OrganizerParticipantsViewState extends State<OrganizerParticipantsView> {
     int total,
   ) {
     const amber = Color(0xFFD97706);
+    final readOnly = widget.closed || widget.helper;
     final injured = x['is_injured'] == true ||
         widget.injuredIds.contains(x['user_id'].toString());
     final online = x['payment_status'] == 'paid_online';
-    final paid = online || isPaidToOrganizer(x);
-    final unpaid = widget.hasFee && isUnpaidParticipant(x);
+    final paid = !widget.helper && (online || isPaidToOrganizer(x));
+    final unpaid = !widget.helper && widget.hasFee && isUnpaidParticipant(x);
     final arrived = x['is_checked_in'] == true;
     return Material(
       color: p.surface,
@@ -260,10 +267,10 @@ class _OrganizerParticipantsViewState extends State<OrganizerParticipantsView> {
                     ],
                   ),
                 ),
-                if (!widget.closed) _menu(p, x, paid: paid, online: online),
+                if (!readOnly) _menu(p, x, paid: paid, online: online),
               ],
             ),
-            if (!widget.closed)
+            if (!readOnly)
               Wrap(
                 spacing: 4,
                 children: [

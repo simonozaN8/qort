@@ -18,6 +18,7 @@ import '../../core/constants/query_limits.dart';
 import '../../core/services/event_lifecycle_service.dart';
 import '../../core/services/event_sponsor_service.dart';
 import '../../core/services/pricing_tier_service.dart';
+import '../../core/services/tournament_helper_service.dart';
 import '../../core/services/tournament_registration_service.dart';
 import '../../core/services/tournament_reminder_service.dart';
 import '../../core/utils/datetime_utils.dart';
@@ -42,6 +43,7 @@ import 'dispute_resolution_dialog.dart';
 import 'match_plan_view.dart';
 import 'match_schedule_dialog.dart';
 import 'tournament_finish_screen.dart';
+import 'tournament_helpers_screen.dart';
 import 'tournament_composer_share_sheet.dart';
 import 'tournament_composer_preview.dart';
 import '../../core/widgets/tournament_cover_color_filters.dart';
@@ -68,6 +70,12 @@ class _AdminTournamentControlScreenState
   ];
   bool _isLoading = false;
   bool _isSuperAdmin = false;
+
+  /// Null — vartotojas šio turnyro neveda (pvz. teisė ką tik atimta).
+  TournamentRole? _role;
+  bool get _isHelper => _role == TournamentRole.helper;
+  String? get _ownId =>
+      _isHelper ? Supabase.instance.client.auth.currentUser?.id : null;
   String? _eventStatus;
   List<dynamic> _participants = [];
   List<dynamic> _existingMatches = [];
@@ -401,6 +409,11 @@ class _AdminTournamentControlScreenState
       final tId = widget.tournament['id'];
       final client = Supabase.instance.client;
 
+      _role = await TournamentHelperService.role(tId.toString());
+      if (_role == null) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
       await TournamentEngine.reconcileBracketAdvances(tId.toString());
 
       _tournamentDivisions = [];
@@ -418,13 +431,10 @@ class _AdminTournamentControlScreenState
         }
       }
 
-      _tabs = [..._fixedTabs];
-      if (_tournamentDivisions.isNotEmpty) {
-        _tabs.addAll(_tournamentDivisions);
-      } else {
-        _tabs.add("Visi");
-        _tournamentDivisions.add("Visi");
-      }
+      if (_tournamentDivisions.isEmpty) _tournamentDivisions.add('Visi');
+      _tabs = _isHelper
+          ? const [_nowTab, _matchesTab, _participantsTab]
+          : [..._fixedTabs, ..._tournamentDivisions];
       if (!_tabs.contains(_selectedTab)) _selectedTab = _tabs.first;
 
       final (pData, mData, tData) = await (
@@ -1405,13 +1415,16 @@ class _AdminTournamentControlScreenState
       if (result['next_stage_outdated'] == true) {
         _showError(
           'Rezultatas pataisytas, bet kitas etapas jau sudarytas pagal senąjį. '
-          'Jei pasikeitė patekę dalyviai, perduokite juos iš naujo.',
+          '${_isHelper ? 'Praneškite apie tai organizatoriui.' : 'Jei pasikeitė patekę dalyviai, perduokite juos iš naujo.'}',
         );
       } else {
         _showSuccess(
           result['stage_transition_ready'] == true
-              ? 'Rezultatas išsaugotas. Etapas baigtas: perduokite dalyvius '
-                  'toliau lange „Dabar“.'
+              ? _isHelper
+                  ? 'Rezultatas išsaugotas. Etapas baigtas: toliau dalyvius '
+                      'perduos organizatorius.'
+                  : 'Rezultatas išsaugotas. Etapas baigtas: perduokite dalyvius '
+                      'toliau lange „Dabar“.'
               : 'Rezultatas išsaugotas',
         );
       }
@@ -1627,6 +1640,8 @@ class _AdminTournamentControlScreenState
           ? const Center(
               child: CircularProgressIndicator(color: Color(0xFFD946EF)),
             )
+          : _role == null
+          ? _buildNoAccess()
           : Column(
               children: [
                 if (_isLoading) const LinearProgressIndicator(minHeight: 2),
@@ -1698,6 +1713,26 @@ class _AdminTournamentControlScreenState
             ),
     );
   }
+
+  Widget _buildNoAccess() => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Pulto atidaryti nepavyko arba šio turnyro jūs nevedate.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.qortPalette.textSecondary),
+              ),
+              TextButton(
+                onPressed: _loadData,
+                child: const Text('Bandyti dar kartą'),
+              ),
+            ],
+          ),
+        ),
+      );
 
   String _participantDisplayName(dynamic userId) {
     if (userId == null) return '—';
@@ -3317,6 +3352,7 @@ class _AdminTournamentControlScreenState
       onSchedule: _scheduleMatch,
       onDispute: _resolveDisputeDialog,
       onRemind: (matches) => _sendReminders(matches: matches),
+      ownId: _ownId,
     );
   }
 
@@ -3337,6 +3373,7 @@ class _AdminTournamentControlScreenState
         onAction: _handleParticipantAction,
         onRemindPayment: (unpaid) => _sendReminders(unpaid: unpaid),
         onDivisions: _chooseDivisions,
+        helper: _isHelper,
       );
 
   Widget _buildOverview() {
@@ -3353,9 +3390,20 @@ class _AdminTournamentControlScreenState
           _openBulkScheduler(_existingMatches, _participants, _stages),
       onBroadcast: _showBroadcastDialog,
       onFinish: _openFinishScreen,
+      onHelpers: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TournamentHelpersScreen(
+            tournamentId: widget.tournament['id'].toString(),
+          ),
+        ),
+      ),
+      helper: _isHelper,
       extra: [
-        const SizedBox(height: 12),
-        _buildOrphanParticipantsCard(),
+        if (!_isHelper) ...[
+          const SizedBox(height: 12),
+          _buildOrphanParticipantsCard(),
+        ],
       ],
     );
   }
@@ -3403,7 +3451,8 @@ class _AdminTournamentControlScreenState
   void _onOverviewAlert(OrganizerAlert alert, OrganizerOverview overview) {
     switch (alert) {
       case OrganizerAlert.disputed:
-        overview.disputed.length == 1
+        overview.disputed.length == 1 &&
+                !playsInMatch(overview.disputed.first, _ownId)
             ? _resolveDisputeDialog(overview.disputed.first)
             : _openMatches(MatchFilter.disputed);
       case OrganizerAlert.withoutDivision:

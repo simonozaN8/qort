@@ -29,6 +29,8 @@ class OrganizerOverviewView extends StatelessWidget {
     required this.onSchedule,
     required this.onBroadcast,
     required this.onFinish,
+    this.onHelpers,
+    this.helper = false,
     this.extra = const [],
   });
 
@@ -41,6 +43,10 @@ class OrganizerOverviewView extends StatelessWidget {
   final VoidCallback onSchedule;
   final VoidCallback onBroadcast;
   final VoidCallback onFinish;
+  final VoidCallback? onHelpers;
+
+  /// Padėjėjas mato tą pačią eigą, bet tik mačų vedimo veiksmus.
+  final bool helper;
 
   /// Papildomos kortelės po dėmesio sąrašo.
   final List<Widget> extra;
@@ -79,15 +85,18 @@ class OrganizerOverviewView extends StatelessWidget {
           const SizedBox(height: 12),
           _flow(p),
         ],
-        if (!closed) ...[
+        if (!closed && (started || !helper)) ...[
           const SizedBox(height: 12),
           _card(p, 'Kiti veiksmai', [
             if (started)
               _tool(p, LucideIcons.calendarClock, 'Mačų laikai ir aikštelės',
                   onSchedule),
-            _tool(p, LucideIcons.megaphone, 'Pranešimas visiems dalyviams',
-                onBroadcast),
-            if (o.step != OrganizerStep.finish)
+            if (!helper)
+              _tool(p, LucideIcons.megaphone, 'Pranešimas visiems dalyviams',
+                  onBroadcast),
+            if (!helper && onHelpers != null)
+              _tool(p, LucideIcons.userPlus, 'Padėjėjai', onHelpers!),
+            if (!helper && o.step != OrganizerStep.finish)
               _tool(p, LucideIcons.flag, 'Užbaigti arba atšaukti turnyrą',
                   onFinish),
           ]),
@@ -132,7 +141,7 @@ class OrganizerOverviewView extends StatelessWidget {
       );
 
   Widget _nextStep(QortPalette p) {
-    final (title, detail, action) = _stepTexts();
+    final (title, detail, action) = helper ? _helperTexts() : _stepTexts();
     return _box(
       p,
       border: p.primary,
@@ -177,6 +186,27 @@ class OrganizerOverviewView extends StatelessWidget {
       ),
     );
   }
+
+  (String, String?, String?) _helperTexts() => switch (overview.step) {
+        OrganizerStep.playMatches || OrganizerStep.closed => _stepTexts(),
+        OrganizerStep.addStages ||
+        OrganizerStep.waitParticipants ||
+        OrganizerStep.createMatches =>
+          ('Mačai dar nesudaryti', 'Juos sudaro turnyro organizatorius.', null),
+        OrganizerStep.nextRound ||
+        OrganizerStep.passOn ||
+        OrganizerStep.chooseRouting =>
+          (
+            'Laukiama organizatoriaus',
+            'Etapo mačai sužaisti. Kitus sudaro turnyro organizatorius.',
+            null,
+          ),
+        OrganizerStep.finish => (
+            'Visi mačai sužaisti',
+            'Turnyrą užbaigia organizatorius.',
+            null,
+          ),
+      };
 
   (String, String?, String?) _stepTexts() {
     final o = overview;
@@ -257,7 +287,7 @@ class OrganizerOverviewView extends StatelessWidget {
           'Spręsti',
           OrganizerAlert.disputed,
         ),
-      if (o.withoutDivision.isNotEmpty)
+      if (!helper && o.withoutDivision.isNotEmpty)
         _alert(
           p,
           LucideIcons.userX,
@@ -293,7 +323,7 @@ class OrganizerOverviewView extends StatelessWidget {
           'Skirti',
           OrganizerAlert.unscheduled,
         ),
-      if (o.unpaid.isNotEmpty)
+      if (!helper && o.unpaid.isNotEmpty)
         _alert(
           p,
           LucideIcons.euro,
@@ -382,7 +412,7 @@ class OrganizerOverviewView extends StatelessWidget {
         ? ', liko nesužaistų: ${s.open}'
         : '';
     // Pagrindinio žingsnio mygtukas jau yra viršuje.
-    final offer = !closed && s.step != null && s != overview.stage;
+    final offer = !helper && !closed && s.step != null && s != overview.stage;
     final action = !s.readyAt(now) && s.step != OrganizerStep.chooseRouting
         ? (s.isLadder ? 'Baigti etapą' : 'Nelaukti')
         : switch (s.step) {

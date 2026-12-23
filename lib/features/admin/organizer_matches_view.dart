@@ -70,6 +70,11 @@ bool canRemindMatch(Map m, List<dynamic> stages, DateTime now) {
   return matchTime(m)?.isAfter(now) ?? false;
 }
 
+/// Ar [userId] pats žaidžia šį mačą.
+bool playsInMatch(Map m, String? userId) =>
+    userId != null &&
+    (m['player1_id'] == userId || m['player2_id'] == userId);
+
 /// Pulto langas „Mačai“.
 class OrganizerMatchesView extends StatefulWidget {
   const OrganizerMatchesView({
@@ -87,6 +92,7 @@ class OrganizerMatchesView extends StatefulWidget {
     required this.onSchedule,
     required this.onDispute,
     required this.onRemind,
+    this.ownId,
   });
 
   final OrganizerOverview overview;
@@ -102,6 +108,9 @@ class OrganizerMatchesView extends StatefulWidget {
   final ValueChanged<Map<String, dynamic>> onSchedule;
   final ValueChanged<Map<String, dynamic>> onDispute;
   final ValueChanged<List<Map<String, dynamic>>> onRemind;
+
+  /// Padėjėjas, kuris pats žaidžia: savo mačo rezultatą jis veda kaip žaidėjas.
+  final String? ownId;
 
   @override
   State<OrganizerMatchesView> createState() => _OrganizerMatchesViewState();
@@ -273,6 +282,7 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
     final details = m['match_details'];
     final sets = details is Map ? details['score_str']?.toString() ?? '' : '';
     final known = m['player1_id'] != null && m['player2_id'] != null;
+    final own = playsInMatch(m, widget.ownId);
     final overdue = widget.overview.overdue.contains(m);
     final (state, color) = switch (status) {
       'completed' => ('Baigtas', p.success),
@@ -360,6 +370,14 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
               place.isEmpty ? 'Laikas nepaskirtas' : place,
               style: TextStyle(color: p.textSecondary, fontSize: 12),
             ),
+            if (own && !widget.closed)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Jūsų mačas: rezultatą veskite turnyro lange kaip žaidėjas.',
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
+              ),
             if (!widget.closed)
               Wrap(
                 alignment: WrapAlignment.end,
@@ -374,7 +392,9 @@ class _OrganizerMatchesViewState extends State<OrganizerMatchesView> {
                       onPressed: () => widget.onSchedule(m),
                       child: Text(time == null ? 'Skirti laiką' : 'Laikas'),
                     ),
-                  if (status == 'disputed')
+                  if (own)
+                    const SizedBox.shrink()
+                  else if (status == 'disputed')
                     TextButton(
                       onPressed: () => widget.onDispute(m),
                       child: const Text('Spręsti ginčą'),
