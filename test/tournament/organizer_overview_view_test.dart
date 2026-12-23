@@ -87,4 +87,54 @@ void main() {
       'pabaiga',
     ]);
   });
+
+  testWidgets('Besikeičiančių porų etape skaičiuojamos grupės', (t) async {
+    final overview = OrganizerOverview.of(
+      closed: false,
+      stages: [
+        {
+          'id': 'r',
+          'name': 'Poros',
+          'format': 'Rotating Partners (Besikeičiančios poros)',
+          'division': 'Visi',
+          'advance_to': 'none',
+        },
+      ],
+      matches: [
+        {
+          'id': 'm',
+          'stage': 'r',
+          'status': 'pending',
+          'player1_id': '1',
+          'player2_id': '2',
+          'players': ['1', '2', '3', '4'],
+        },
+      ],
+      participants: [
+        for (final i in ['1', '2', '3', '4']) {'id': i, 'user_id': i},
+      ],
+      divisions: ['Visi'],
+      hasFee: false,
+      now: DateTime(2026, 12, 23),
+    );
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: OrganizerOverviewView(
+            tournamentName: 'Taurė',
+            overview: overview,
+            now: DateTime(2026, 12, 23),
+            cancelled: false,
+            onStep: (_, __) {},
+            onAlert: (_) {},
+            onSchedule: () {},
+            onBroadcast: () {},
+            onFinish: () {},
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('Laukiama grupių: 1'), findsOneWidget);
+    expect(find.text('Sužaista grupių: 0 iš 1'), findsOneWidget);
+  });
 }

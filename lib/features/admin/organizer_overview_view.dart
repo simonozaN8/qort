@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../core/theme/qort_palette.dart';
 import '../../core/theme/qort_palette_extension.dart';
+import '../tournament/rotation/rotation.dart';
 import 'organizer_overview.dart';
 
 /// Kas dėmesio sąraše paspausta.
@@ -208,6 +209,13 @@ class OrganizerOverviewView extends StatelessWidget {
           ),
       };
 
+  /// Besikeičiančių porų etape vienas įrašas yra visa grupė, ne vienas mačas.
+  String _gamesOrGroups(List<Map<String, dynamic>> list) {
+    final groups = list.where((m) => m['players'] is List).length;
+    if (groups == 0) return 'mačų';
+    return groups == list.length ? 'grupių' : 'mačų ir grupių';
+  }
+
   (String, String?, String?) _stepTexts() {
     final o = overview;
     final s = o.stage;
@@ -240,7 +248,7 @@ class OrganizerOverviewView extends StatelessWidget {
               'Atidaryti mačus',
             )
           : (
-              'Laukiama mačų: ${o.openMatches}',
+              'Laukiama ${_gamesOrGroups(o.open)}: ${o.openMatches}',
               'Galima ir nelaukti: nesužaisti mačai užbaigti turnyro '
                   'netrukdo.',
               'Atidaryti mačus',
@@ -310,7 +318,9 @@ class OrganizerOverviewView extends StatelessWidget {
           p,
           LucideIcons.hourglass,
           amber,
-          'Laukia varžovo patvirtinimo: ${o.unconfirmed.length}',
+          _gamesOrGroups(o.unconfirmed) == 'mačų'
+              ? 'Laukia varžovo patvirtinimo: ${o.unconfirmed.length}'
+              : 'Laukia žaidėjų patvirtinimo: ${o.unconfirmed.length}',
           'Rodyti',
           OrganizerAlert.unconfirmed,
         ),
@@ -319,7 +329,8 @@ class OrganizerOverviewView extends StatelessWidget {
           p,
           LucideIcons.calendar,
           amber,
-          'Mačai be laiko: ${o.unscheduled.length}',
+          '${_gamesOrGroups(o.unscheduled) == 'grupių' ? 'Grupės' : 'Mačai'} '
+              'be laiko: ${o.unscheduled.length}',
           'Skirti',
           OrganizerAlert.unscheduled,
         ),
@@ -406,7 +417,8 @@ class OrganizerOverviewView extends StatelessWidget {
         ? 'Neprasidėjo'
         : s.isLadder
             ? 'Sužaista mačų: ${s.done}'
-            : 'Sužaista ${s.done} iš ${s.total}'
+            : 'Sužaista ${isRotatingFormat(s.stage['format']) ? 'grupių: ' : ''}'
+                '${s.done} iš ${s.total}'
                 '${s.swissRound == null ? '' : ', ratas ${s.swissRound} iš ${s.swissRounds}'}';
     final unplayed = s.passedOn && s.open > 0 && !s.isLadder
         ? ', liko nesužaistų: ${s.open}'

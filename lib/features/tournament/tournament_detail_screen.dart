@@ -20,6 +20,7 @@ import 'tournament_bracket_view.dart';
 import 'tournament_chat_tab.dart';
 import 'schedule_tab.dart';
 import 'stage_mode.dart';
+import 'stage_setup.dart';
 import 'ladder_tab.dart';
 import 'match_score_dialog.dart';
 import 'results_tab.dart';
@@ -1979,7 +1980,8 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            "${stage['format']}",
+                            StageKind.of(stage)?.title ??
+                                '${stage['format']}',
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
