@@ -22,6 +22,9 @@ class QortLiveScaffold extends StatelessWidget {
   final bool showHero;
   final bool scrollable;
 
+  /// Atidarytam virš kito ekrano: įdiegta programėlė naršyklės „atgal“ neturi.
+  final bool showBack;
+
   const QortLiveScaffold({
     super.key,
     required this.mode,
@@ -33,6 +36,7 @@ class QortLiveScaffold extends StatelessWidget {
     this.onRefresh,
     this.showHero = true,
     this.scrollable = true,
+    this.showBack = false,
   });
 
   Color get _accent => switch (mode) {
@@ -96,7 +100,11 @@ class QortLiveScaffold extends StatelessWidget {
             ],
             const SizedBox(height: 14),
           ],
-          if (scrollable) child else Expanded(child: child),
+          // Visas plotis, kad siauresnis turinys nenušoktų į kairę.
+          if (scrollable)
+            SizedBox(width: double.infinity, child: child)
+          else
+            Expanded(child: child),
           if (scrollable)
             SizedBox(height: AppShellLayout.scrollBottomPadding(context)),
         ],
@@ -130,6 +138,25 @@ class QortLiveScaffold extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: p.background,
+      appBar: showBack
+          ? AppBar(
+              backgroundColor: p.surface,
+              iconTheme: IconThemeData(color: p.textPrimary),
+              leading: IconButton(
+                icon: const Icon(LucideIcons.arrowLeft),
+                tooltip: 'Atgal',
+                onPressed: () => Navigator.maybePop(context),
+              ),
+              title: Text(
+                title,
+                style: GoogleFonts.bebasNeue(
+                  color: p.textPrimary,
+                  fontSize: 24,
+                  letterSpacing: 1,
+                ),
+              ),
+            )
+          : null,
       body: Stack(
         children: [
           QortAmbientBackground(palette: p),

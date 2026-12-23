@@ -220,6 +220,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     if (_isLoading) {
       return QortLiveScaffold(
+        showBack: true,
         mode: widget.currentMode,
         title: 'Pranešimai',
         heroHeadline: 'Pranešimai',
@@ -231,6 +232,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     if (_totalCount == 0) {
       return QortLiveScaffold(
+        showBack: true,
         mode: widget.currentMode,
         title: 'Pranešimai',
         heroHeadline: 'Viskas perskaityta',
@@ -241,6 +243,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
 
     return QortLiveScaffold(
+      showBack: true,
       mode: widget.currentMode,
       title: 'Pranešimai',
       heroHeadline: '$_totalCount nauji',
