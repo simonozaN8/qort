@@ -6,7 +6,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import '../../core/constants/match_constants.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_design_system.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -27,12 +26,15 @@ import '../../core/widgets/pricing_tier_display.dart' show formatPricingTierDate
 import 'package:intl/intl.dart';
 import '../tournament/match_score_dialog.dart';
 import '../tournament/stage_mode.dart';
+import '../tournament/stage_setup.dart';
 import '../tournament/tournament_detail_screen.dart';
 import '../tournament/match_plan.dart';
 import '../tournament/tournament_engine.dart';
 import 'tournament_composer_widget.dart';
 import 'organizer_overview.dart';
 import 'stage_handover_screen.dart';
+import 'stage_settings_card.dart';
+import 'stage_template_screen.dart';
 import 'organizer_matches_view.dart';
 import 'organizer_overview_view.dart';
 import 'organizer_participants_view.dart';
@@ -44,8 +46,6 @@ import 'tournament_composer_share_sheet.dart';
 import 'tournament_composer_preview.dart';
 import '../../core/widgets/tournament_cover_color_filters.dart';
 import 'tournament_sponsor_band.dart';
-
-const _autoSwissRounds = 'Automatiškai';
 
 class AdminTournamentControlScreen extends StatefulWidget {
   final Map<String, dynamic> tournament;
@@ -88,6 +88,9 @@ class _AdminTournamentControlScreenState
   List<String> _tabs = [..._fixedTabs];
   String _selectedTab = _nowTab;
 
+  /// Ką tik pridėti etapai rodomi išskleisti.
+  final Set<String> _openStages = {};
+
   MatchFilter _matchFilter = MatchFilter.open;
   ParticipantFilter _participantFilter = ParticipantFilter.all;
   String? _participantDivision;
@@ -121,81 +124,6 @@ class _AdminTournamentControlScreenState
   final TextEditingController _organizerEmailCtrl = TextEditingController();
   final TextEditingController _organizerPhoneCtrl = TextEditingController();
 
-  final List<String> _schedulingOptions = [
-    for (final mode in StageMode.values) mode.label,
-  ];
-
-  final List<String> _allFormats = [
-    "Round Robin (Grupės)",
-    "Kvalifikacija (Single Elimination)",
-    "Single Elimination (Atkrintamosios)",
-    "Double Elimination (Dvigubo minuso)",
-    "Swiss System (Šveicariška sistema)",
-    "Ladder (Piramidė)",
-    "Americano",
-    "Mexicano",
-    "Paguodos turnyras (Consolation)",
-  ];
-
-  static const Set<String> _comingSoonFormats = {
-    'Double Elimination (Dvigubo minuso)',
-    'Americano',
-    'Mexicano',
-  };
-
-  bool _isComingSoonFormat(String format) => _comingSoonFormats.contains(format);
-
-  bool _isLadderFormat(String format) =>
-      format.contains('Ladder') || format.contains('Piramidė');
-
-  String _formatDropdownLabel(String format) {
-    if (_isComingSoonFormat(format)) return '$format (Ruošiamas)';
-    return format;
-  }
-
-  static const Map<String, String> _formatDescriptions = {
-    'Round Robin (Grupės)':
-        'Visi žaidžia prieš visus grupėse. Taškai už pergales — geriausi keliauja toliau.',
-    'Kvalifikacija (Single Elimination)':
-        'Atkrintamosios iki pagrindinio etapo. Laimėtojai patenka į kitą fazę, kiti iškrenta.',
-    'Single Elimination (Atkrintamosios)':
-        'Nugalėtojai lieka, pralaimėtojai iškrenta po vieno mačo.',
-    'Double Elimination (Dvigubo minuso)':
-        'Žaidėjas iškrenta po antro pralaimėjimo. (Formatas ruošiamas.)',
-    'Swiss System (Šveicariška sistema)':
-        'Kiekvienas raundas — naujas varžovas pagal rezultatus. Taškų sistema kaip grupėse.',
-    'Ladder (Piramidė)':
-        'Pozicijos lentelėje — žaidėjai gali iššaukti aukščiau esančius. Challenge rankiniu būdu.',
-    'Americano':
-        'Partneriai keičiasi kiekvieno raundo metu. (Formatas ruošiamas.)',
-    'Mexicano':
-        'Dinaminis partnerių paskirstymas pagal rezultatus. (Formatas ruošiamas.)',
-    'Paguodos turnyras (Consolation)':
-        'Antras kelias pralaimėjusiems — kovos dėl consolation vietų.',
-  };
-
-  String _formatDescription(String format) =>
-      _formatDescriptions[format] ??
-      'Pasirinkite etapo formatą pagal turnyro struktūrą.';
-
-  void _showComingSoonFormatNotice() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Šis formatas dar ruošiamas. Pasirink Round Robin arba Single Elimination.',
-        ),
-        backgroundColor: Colors.orange,
-        duration: Duration(seconds: 4),
-      ),
-    );
-  }
-
-  final List<String> _placesOptions = [
-    "Tik nugalėtoją",
-    "Dėl 3 vietos",
-    "Visas vietas (5, 7, 9...)",
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -223,89 +151,6 @@ class _AdminTournamentControlScreenState
     }
   }
 
-  Map<String, dynamic> _createDefaultStage(int index, String division) {
-    return {
-      'id': 'stage_${DateTime.now().millisecondsSinceEpoch}_$index',
-      'name': '$index ETAPAS',
-      'format': 'Round Robin (Grupės)',
-      'division': division,
-      'group_count': 2,
-      'advancing_players': 2,
-      'allow_ties': false,
-      'points_for_win': 3,
-      'points_for_tie': 1,
-      'points_for_loss': 0,
-      'scheduling_type': StageMode.players.label,
-      'playoff_places': 'Tik nugalėtoją',
-      'start_date': null,
-      'end_date': null,
-      'advance_to': 'none',
-      'drop_to': 'none',
-      'advance_mode': 'final',
-      'drop_mode': 'out',
-    };
-  }
-
-  List<Map<String, dynamic>> _stagesWithDeferredRouting() {
-    return _stages.where((s) {
-      final adv = s['advance_to']?.toString() ?? 'none';
-      final drp = s['drop_to']?.toString() ?? 'none';
-      return adv == 'later' || drp == 'later';
-    }).toList();
-  }
-
-  Widget _buildDeferredRoutingBanner() {
-    final deferred = _stagesWithDeferredRouting();
-    if (deferred.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      children: deferred.map((stage) {
-        final name = stage['name']?.toString() ?? 'Etapas';
-        final adv = stage['advance_to']?.toString() == 'later';
-        final drp = stage['drop_to']?.toString() == 'later';
-        final parts = <String>[];
-        if (adv) parts.add('laimėtojų');
-        if (drp) parts.add('pralaimėtojų');
-        final routingLabel = parts.join(' ir ');
-
-        return Container(
-          width: double.infinity,
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: const Color(0xFFF59E0B).withValues(alpha: 0.55),
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                LucideIcons.alertTriangle,
-                size: 20,
-                color: Color(0xFFF59E0B),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '$name turi atidėtą $routingLabel routing\'ą. '
-                  'Po etapo pabaigos sukurk sekantį etapą.',
-                  style: const TextStyle(
-                    color: QortColors.textPrimary,
-                    fontSize: 13,
-                    height: 1.4,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-
   List<Map<String, dynamic>> _stagesForDivision(String division) {
     return _stages.where((s) => s['division'] == division).toList();
   }
@@ -319,231 +164,12 @@ class _AdminTournamentControlScreenState
     return 'Etapas';
   }
 
-  String _routingTargetLabel(Map<String, dynamic> stage) {
-    final name = stage['name']?.toString() ?? 'Etapas';
-    final format = stage['format']?.toString() ?? '';
-    if (format.isEmpty) return name;
-    return '$name ($format)';
-  }
-
-  Map<String, dynamic>? _findStageById(
-    String stageId,
-    List<Map<String, dynamic>> stages,
-  ) {
-    for (final s in stages) {
-      if (s['id'].toString() == stageId) return s;
-    }
-    return null;
-  }
-
-  Widget _buildStageRoutingFlow({
-    required String advanceTo,
-    required String dropTo,
-    required List<Map<String, dynamic>> divStages,
-  }) {
-    if (advanceTo == 'none' && dropTo == 'none') {
-      return const SizedBox.shrink();
-    }
-
-    Widget buildFlowRow({
-      required String branch,
-      required bool isAdvance,
-      required String targetId,
-    }) {
-      if (targetId == 'later') {
-        final accentColor =
-            isAdvance ? QortDesignSystem.training : QortDesignSystem.error;
-        final emoji = isAdvance ? '🏆' : '💔';
-        final label = isAdvance ? 'Laimėtojai' : 'Pralaimėtojai';
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 28,
-                child: Text(
-                  branch,
-                  style: const TextStyle(
-                    color: QortDesignSystem.textMuted,
-                    fontSize: 13,
-                    height: 1.35,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-              ),
-              Text(emoji, style: const TextStyle(fontSize: 13, height: 1.35)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '$label → Sekantis etapas (vėliau)',
-                  style: TextStyle(
-                    color: accentColor,
-                    fontSize: 12,
-                    height: 1.35,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      }
-
-      final target = _findStageById(targetId, divStages);
-      final accentColor =
-          isAdvance ? QortDesignSystem.training : QortDesignSystem.error;
-      final emoji = isAdvance ? '🏆' : '💔';
-      final label = isAdvance ? 'Laimėtojai' : 'Pralaimėtojai';
-      final targetLabel =
-          target != null ? _routingTargetLabel(target) : '(nerastas etapas)';
-      final textColor =
-          target != null ? accentColor : QortDesignSystem.textMuted;
-
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 28,
-              child: Text(
-                branch,
-                style: const TextStyle(
-                  color: QortDesignSystem.textMuted,
-                  fontSize: 13,
-                  height: 1.35,
-                  fontFamily: 'monospace',
-                ),
-              ),
-            ),
-            Text(emoji, style: const TextStyle(fontSize: 13, height: 1.35)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: RichText(
-                text: TextSpan(
-                  style: const TextStyle(fontSize: 12, height: 1.35),
-                  children: [
-                    TextSpan(
-                      text: '$label → ',
-                      style: TextStyle(
-                        color: textColor,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    TextSpan(
-                      text: targetLabel,
-                      style: TextStyle(
-                        color: textColor,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (target == null)
-              const Padding(
-                padding: EdgeInsets.only(left: 6),
-                child: Icon(
-                  LucideIcons.alertTriangle,
-                  size: 14,
-                  color: QortDesignSystem.warning,
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-
-    final rows = <Widget>[];
-    final hasAdvance = advanceTo != 'none';
-    final hasDrop = dropTo != 'none';
-
-    if (hasAdvance) {
-      rows.add(
-        buildFlowRow(
-          branch: hasDrop ? '├──' : '└──',
-          isAdvance: true,
-          targetId: advanceTo,
-        ),
-      );
-    }
-    if (hasDrop) {
-      rows.add(
-        buildFlowRow(
-          branch: '└──',
-          isAdvance: false,
-          targetId: dropTo,
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 20, bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: Container(
-              width: 2,
-              height: 20,
-              color: QortDesignSystem.borderDefault,
-            ),
-          ),
-          ...rows,
-        ],
-      ),
-    );
-  }
-
   List<String> _validRoutingIdsForDivision(String division) {
     return [
       'none',
       'later',
       ..._stagesForDivision(division).map((s) => s['id'].toString()),
     ];
-  }
-
-  List<DropdownMenuItem<String>> _buildRoutingDropdownItems({
-    required String division,
-    required String excludeStageId,
-    required bool forAdvance,
-    List<Map<String, dynamic>> extraStages = const [],
-  }) {
-    final noneLabel = forAdvance
-        ? 'Niekur — finalas (čia baigiasi kelias)'
-        : 'Niekur — iškrenta iš turnyro';
-
-    final items = <DropdownMenuItem<String>>[
-      DropdownMenuItem(value: 'none', child: Text(noneLabel)),
-      DropdownMenuItem(
-        value: 'later',
-        child: Text(
-          forAdvance
-              ? 'Sukursiu sekantį etapą vėliau'
-              : 'Sukursiu paguodos etapą vėliau',
-        ),
-      ),
-    ];
-
-    final seen = <String>{'none', 'later'};
-    for (final s in [
-      ..._stagesForDivision(division),
-      ...extraStages,
-    ]) {
-      final sId = s['id'].toString();
-      if (sId == excludeStageId || seen.contains(sId)) continue;
-      seen.add(sId);
-      items.add(
-        DropdownMenuItem(
-          value: sId,
-          child: Text(_routingTargetLabel(s)),
-        ),
-      );
-    }
-    return items;
   }
 
   /// Grąžina (A, B) porą, jei divizione aptiktas routing ciklas.
@@ -647,53 +273,6 @@ class _AdminTournamentControlScreenState
     return changed;
   }
 
-  Map<String, List<String>> _stageWarningsForDivision(String division) {
-    final divStages = _stagesForDivision(division);
-    final warnings = <String, List<String>>{};
-
-    void addWarning(String stageId, String message) {
-      warnings.putIfAbsent(stageId, () => []).add(message);
-    }
-
-    final targetIds = <String>{};
-    for (final s in divStages) {
-      for (final key in ['advance_to', 'drop_to']) {
-        final target = s[key]?.toString() ?? 'none';
-        if (target != 'none' && target != 'later') targetIds.add(target);
-      }
-    }
-
-    for (var i = 0; i < divStages.length; i++) {
-      final stage = divStages[i];
-      final stageId = stage['id'].toString();
-      final advanceTo = stage['advance_to']?.toString() ?? 'none';
-      final dropTo = stage['drop_to']?.toString() ?? 'none';
-      final hasOutgoing =
-          advanceTo != 'none' || dropTo != 'none';
-      final isTarget = targetIds.contains(stageId);
-      final isLast = i == divStages.length - 1;
-
-      if (advanceTo == 'none' &&
-          dropTo == 'none' &&
-          !isLast &&
-          divStages.length > 1) {
-        addWarning(
-          stageId,
-          'Šis etapas neturi tęsinio — žaidėjai sustos čia.',
-        );
-      }
-
-      if (!isTarget && !hasOutgoing && divStages.length > 1) {
-        addWarning(
-          stageId,
-          'Šis etapas atjungtas nuo pagrindinio srauto.',
-        );
-      }
-    }
-
-    return warnings;
-  }
-
   Future<bool> _validateStagesBeforeSave() async {
     if (_sanitizeStageRouting(showMessages: true)) {
       setState(() {});
@@ -709,12 +288,12 @@ class _AdminTournamentControlScreenState
         builder: (ctx) => AlertDialog(
           backgroundColor: QortColors.surface,
           title: const Text(
-            'Ciklas tarp etapų',
+            'Etapai veda ratu',
             style: TextStyle(color: QortColors.textPrimary),
           ),
           content: Text(
-            'Aptiktas ciklas tarp etapų: [${cycle.$1}] ↔ [${cycle.$2}]. '
-            'Etapas negali nukreipti atgal.',
+            'Iš etapo „${cycle.$1}“ žaidėjai eina į „${cycle.$2}“ ir vėl '
+            'grįžta. Pakeiskite, kur jie eina toliau.',
             style: const TextStyle(color: QortColors.textSecondary),
           ),
           actions: [
@@ -730,76 +309,91 @@ class _AdminTournamentControlScreenState
     return true;
   }
 
-  Future<void> _openAddStageWizard(String division) async {
-    final divCount = _stagesForDivision(division).length;
-    final nextIndex = divCount + 1;
-    final initialDraft = _createDefaultStage(nextIndex, division);
-    initialDraft['id'] =
-        'stage_${DateTime.now().millisecondsSinceEpoch}_$nextIndex';
+  bool _stageStarted(Map stage) => TournamentEngine.isLadderFormat('${stage['format']}')
+      ? _participants.any((p) =>
+          p['ladder_position'] != null &&
+          (stage['division'] == 'Visi' ||
+              p['division'] == null ||
+              p['division'] == stage['division']))
+      : _existingMatches.any((m) => m['stage'] == stage['id']);
 
-    final result = await showModalBottomSheet<List<Map<String, dynamic>>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: QortColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
-        final sheetHeight = MediaQuery.sizeOf(ctx).height * 0.88;
-        return Padding(
-          padding: EdgeInsets.only(bottom: bottomInset),
-          child: SizedBox(
-            height: sheetHeight,
-            child: _AddStageWizardSheet(
-              division: division,
-              initialDraft: initialDraft,
-              existingStages: _stagesForDivision(division)
-                  .map((s) => Map<String, dynamic>.from(s))
-                  .toList(),
-              createDefaultStage: _createDefaultStage,
-              allFormats: _allFormats,
-              comingSoonFormats: _comingSoonFormats,
-              placesOptions: _placesOptions,
-              formatDropdownLabel: _formatDropdownLabel,
-              formatDescription: _formatDescription,
-              isLadderFormat: _isLadderFormat,
-              isComingSoonFormat: _isComingSoonFormat,
-              onComingSoonFormat: _showComingSoonFormatNotice,
-              buildRoutingItems: ({
-                required String division,
-                required String excludeStageId,
-                required bool forAdvance,
-                required List<Map<String, dynamic>> extraStages,
-              }) =>
-                  _buildRoutingDropdownItems(
-                    division: division,
-                    excludeStageId: excludeStageId,
-                    forAdvance: forAdvance,
-                    extraStages: extraStages,
-                  ),
-              routingTargetLabelForId: (targetId, extraStages) {
-                if (targetId == 'none') return null;
-                if (targetId == 'later') {
-                  return 'Sukursiu sekantį etapą vėliau';
-                }
-                final all = [
-                  ..._stagesForDivision(division),
-                  ...extraStages,
-                ];
-                final stage = _findStageById(targetId, all);
-                return stage != null ? _routingTargetLabel(stage) : null;
-              },
-            ),
-          ),
-        );
-      },
-    );
+  bool _divisionStarted(String division) =>
+      _stagesForDivision(division).any(_stageStarted);
 
-    if (result != null && result.isNotEmpty && mounted) {
-      setState(() => _stages.addAll(result));
-    }
+  int _divisionPlayers(String division) {
+    final one = TournamentEngine.hasOneDivision(_stages, _tournamentDivisions);
+    return _participants
+        .where((p) =>
+            division == 'Visi' ||
+            p['division'] == division ||
+            (one && p['division'] == null))
+        .length;
   }
+
+  Future<void> _openTemplates(String division) async {
+    final registered = _divisionPlayers(division);
+    final places = _tournamentDivisions.length > 1
+        ? 0
+        : int.tryParse('${widget.tournament['max_participants']}') ?? 0;
+    final expected = max(registered, places);
+    final choice = await StageTemplateScreen.open(
+      context,
+      division: division,
+      players: expected < 2 ? 16 : expected,
+      existing: _stagesForDivision(division).length,
+      otherDivisions: [
+        for (final d in _tournamentDivisions)
+          if (d != division && !_divisionStarted(d)) d,
+      ],
+    );
+    if (choice == null || !mounted) return;
+    final targets = [
+      division,
+      if (choice.allDivisions)
+        for (final d in _tournamentDivisions)
+          if (d != division && !_divisionStarted(d)) d,
+    ];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    setState(() {
+      _stages = [
+        for (final s in _stages)
+          if (!targets.contains(s['division'])) s,
+        for (final (i, d) in targets.indexed)
+          ...choice.preset.build(d, 'stage_${now}_$i'),
+      ];
+    });
+    await _saveSettings();
+  }
+
+  /// Naujas etapas. Su [from] ir [link] jis iškart susiejamas su ankstesniu.
+  void _addStage(String division, {Map<String, dynamic>? from, String? link}) {
+    final consolation = link == 'drop_to';
+    final stage = newStage(
+      id: 'stage_${DateTime.now().millisecondsSinceEpoch}_n',
+      name: link == null
+          ? 'Naujas etapas'
+          : consolation
+              ? 'Paguodos turnyras'
+              : 'Finalas',
+      division: division,
+      kind: link == null ? StageKind.groups : StageKind.knockout,
+      mode: StageMode.of(from ?? _stagesForDivision(division).lastOrNull),
+    );
+    setState(() {
+      if (from != null && link != null) from[link] = stage['id'];
+      _stages.add(stage);
+      _openStages.add(stage['id'].toString());
+    });
+  }
+
+  void _deleteStage(Map<String, dynamic> stage) => setState(() {
+        _stages.remove(stage);
+        for (final s in _stages) {
+          for (final link in ['advance_to', 'drop_to']) {
+            if (s[link] == stage['id']) s[link] = 'none';
+          }
+        }
+      });
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
@@ -1302,15 +896,6 @@ class _AdminTournamentControlScreenState
       _showError("Klaida išsaugant nustatymus: $e");
       return false;
     }
-  }
-
-  String _groupSizeHint(int players, int configured) {
-    if (players < 2) return 'Gausis ~0 žaid./gr.';
-    final groups = TournamentEngine.groupCountFor(players, configured);
-    final size = (players / groups).toStringAsFixed(1);
-    return groups < configured
-        ? 'Bus tik $groups gr. po ~$size žaid.'
-        : 'Gausis ~$size žaid./gr.';
   }
 
   /// Dalyviams be diviziono leidžia jį parinkti. Grąžina parinktus divizionus
@@ -3777,7 +3362,9 @@ class _AdminTournamentControlScreenState
 
   void _onOverviewStep(OrganizerStep step, StageProgress? stage) {
     switch (step) {
-      case OrganizerStep.addStages || OrganizerStep.chooseRouting:
+      case OrganizerStep.addStages:
+        _openTemplates(_tournamentDivisions.first);
+      case OrganizerStep.chooseRouting:
         setState(() {
           _selectedTab = _tournamentDivisions.contains(stage?.division)
               ? stage!.division
@@ -3894,8 +3481,6 @@ class _AdminTournamentControlScreenState
         _buildPricingSection(),
 
         const SizedBox(height: 30),
-
-        _buildDeferredRoutingBanner(),
 
         if (_isSuperAdmin) ...[
           _buildEventLifecycleSection(),
@@ -4074,14 +3659,16 @@ class _AdminTournamentControlScreenState
         .toList();
     // Piramidėje mačų gali ir nebūti: ji prasideda, kai paskirstytos vietos.
     final ladderStarted =
-        divStages.any((s) => _isLadderFormat(s['format']?.toString() ?? '')) &&
+        divStages.any((s) => TournamentEngine.isLadderFormat(s['format']?.toString() ?? '')) &&
             divParticipants.any((p) => p['ladder_position'] != null);
 
     bool hasMatches = divMatches.isNotEmpty;
     final isCompleted = _isClosed;
 
-    final validRoutingIds = _validRoutingIdsForDivision(division);
-    final stageWarnings = _stageWarningsForDivision(division);
+    final ownStages = _stagesForDivision(division);
+    final flows = stageFlows(ownStages, _divisionPlayers(division));
+    final problems = stageProblems(ownStages, flows);
+    final started = _divisionStarted(division);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4113,575 +3700,60 @@ class _AdminTournamentControlScreenState
         ),
         const SizedBox(height: 30),
 
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              "DIVIZIONO ETAPAI",
-              style: GoogleFonts.bebasNeue(color: QortColors.textPrimary, fontSize: 22,
-                letterSpacing: 1,
-              ),
-            ),
-            Text(
-              "${divStages.length} Etapai",
-              style: const TextStyle(color: QortColors.textSecondary, fontSize: 12),
-            ),
-          ],
+        Text(
+          'Etapai',
+          style: TextStyle(
+            color: p.textPrimary,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
         ),
-        const SizedBox(height: 15),
-
-        ...divStages.asMap().entries.map((entry) {
-          int idx = entry.key;
-          Map<String, dynamic> stage = entry.value;
-          String format = stage['format'] ?? "Round Robin (Grupės)";
-          String stageName = stage['name']?.toString() ?? "${idx + 1} ETAPAS";
-          final rawAdvanceTo = stage['advance_to']?.toString() ?? 'none';
-          final rawDropTo = stage['drop_to']?.toString() ?? 'none';
-          final divStagesTyped = divStages
-              .map((s) => Map<String, dynamic>.from(s as Map))
-              .toList();
-
-          if (!validRoutingIds.contains(stage['advance_to'])) {
-            stage['advance_to'] = 'none';
-          }
-          if (!validRoutingIds.contains(stage['drop_to'])) {
-            stage['drop_to'] = 'none';
-          }
-
-          int realIdx = _stages.indexOf(stage);
-          final stageId = stage['id'].toString();
-          final cardWarnings = stageWarnings[stageId] ?? const [];
-
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-            margin: EdgeInsets.zero,
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: p.primary.withOpacity(0.45),
-                width: 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 15,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.withOpacity(0.1),
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(15),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: TextEditingController(text: stageName)
-                            ..selection = TextSelection.collapsed(
-                              offset: stageName.length,
-                            ),
-                          onChanged: (val) => _stages[realIdx]['name'] = val,
-                          style: const TextStyle(
-                            color: QortColors.textPrimary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                          ),
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                        ),
-                      ),
-                      if (cardWarnings.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Tooltip(
-                            message: cardWarnings.join('\n'),
-                            child: const Icon(
-                              LucideIcons.alertTriangle,
-                              color: QortDesignSystem.warning,
-                              size: 18,
-                            ),
-                          ),
-                        ),
-                      if (!isCompleted)
-                        IconButton(
-                          icon: const Icon(
-                            LucideIcons.trash2,
-                            color: Colors.redAccent,
-                            size: 18,
-                          ),
-                          onPressed: () =>
-                              setState(() => _stages.removeAt(realIdx)),
-                        ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildStageField(
-                        label: "Etapo Formatas",
-                        help: QortFormHelpTexts.stageFormat,
-                        child: _buildStageFormatDropdown(format, realIdx),
-                      ),
-                      if (_isLadderFormat(format)) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          'Ladder formatas: pozicijos paskirstomos automatiškai. '
-                          'Challenge mačai organizuojami rankiniu būdu (funkcionalumas plečiamas).',
-                          style: TextStyle(
-                            color: Colors.amber.withValues(alpha: 0.95),
-                            fontSize: 11,
-                            height: 1.35,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      _buildStageField(
-                        label: "Kas veda rezultatus ir laikus šiame etape",
-                        help: QortFormHelpTexts.stageScheduling,
-                        child: _buildDropdown(
-                          "Valdymas",
-                          StageMode.of(stage).label,
-                          _schedulingOptions,
-                          (v) => setState(
-                            () => _stages[realIdx]['scheduling_type'] = v!,
-                          ),
-                        ),
-                      ),
-                      if (StageMode.of(stage) != StageMode.organizer) ...[
-                        const SizedBox(height: 12),
-                        _buildStageField(
-                          label: "Per kiek laiko patvirtinti rezultatą",
-                          help: QortFormHelpTexts.stageConfirmTime,
-                          child: _buildDropdown(
-                            "Patvirtinimo laikas",
-                            StageMode.confirmTimeLabel(stage),
-                            [...MatchConstants.confirmMinutesOptions.values],
-                            (v) => setState(
-                              () => _stages[realIdx]['confirm_minutes'] =
-                                  MatchConstants.confirmMinutesOptions.entries
-                                      .firstWhere((o) => o.value == v)
-                                      .key,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      const QortFieldHelpLabel(
-                        label: "Etapo Terminai (Tęstiniams turnyrams)",
-                        help:
-                            '${QortFormHelpTexts.stageStartDate}\n\n${QortFormHelpTexts.stageEndDate}',
-                        labelStyle: TextStyle(
-                          color: Colors.purpleAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: QortColors.textPrimary,
-                                backgroundColor: QortColors.background,
-                                side: const BorderSide(color: QortColors.border),
-                              ),
-                              icon: const Icon(
-                                LucideIcons.calendar,
-                                size: 14,
-                                color: QortColors.primary,
-                              ),
-                              label: Text(
-                                stage['start_date'] != null
-                                    ? DateTimeUtils.formatDateOnly(
-                                        stage['start_date'],
-                                        fallback: 'Pradžia',
-                                      )
-                                    : "Pradžia",
-                                style: const TextStyle(
-                                  color: QortColors.textPrimary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              onPressed: () =>
-                                  _selectStageDate(realIdx, 'start_date'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: QortColors.textPrimary,
-                                backgroundColor: QortColors.background,
-                                side: const BorderSide(color: QortColors.border),
-                              ),
-                              icon: const Icon(
-                                LucideIcons.calendarX,
-                                size: 14,
-                                color: QortColors.primary,
-                              ),
-                              label: Text(
-                                stage['end_date'] != null
-                                    ? DateTimeUtils.formatDateOnly(
-                                        stage['end_date'],
-                                        fallback: 'Pabaiga',
-                                      )
-                                    : "Pabaiga",
-                                style: const TextStyle(
-                                  color: QortColors.textPrimary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              onPressed: () =>
-                                  _selectStageDate(realIdx, 'end_date'),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      if (format.contains("Grupės") ||
-                          format.contains("Swiss")) ...[
-                        const SizedBox(height: 20),
-                        const Divider(color: QortColors.border),
-                        const SizedBox(height: 15),
-                        _buildStageField(
-                          label: "Į kiek grupių dalinsime?",
-                          help: QortFormHelpTexts.stageGroupCount,
-                          trailing: Text(
-                            _groupSizeHint(
-                              divParticipants
-                                  .where((p) =>
-                                      p['division'] != null ||
-                                      TournamentEngine.hasOneDivision(
-                                        _stages,
-                                        _tournamentDivisions,
-                                      ))
-                                  .length,
-                              int.tryParse('${stage['group_count']}') ?? 2,
-                            ),
-                            style: const TextStyle(
-                              color: Colors.blue,
-                              fontSize: 12,
-                            ),
-                          ),
-                          child: _buildDropdown(
-                            "Grupių skaičius",
-                            (_stages[realIdx]['group_count'] ?? 2).toString(),
-                            ["1", "2", "3", "4", "6", "8"],
-                            (v) => setState(
-                              () => _stages[realIdx]['group_count'] =
-                                  int.parse(v!),
-                            ),
-                          ),
-                        ),
-                        if (format.contains("Swiss")) ...[
-                          const SizedBox(height: 12),
-                          _buildStageField(
-                            label: "Kiek ratų žaisti?",
-                            help: QortFormHelpTexts.stageSwissRounds,
-                            child: _buildDropdown(
-                              "Ratai",
-                              stage['swiss_rounds']?.toString() ??
-                                  _autoSwissRounds,
-                              [_autoSwissRounds, "2", "3", "4", "5", "6", "7"],
-                              (v) => setState(
-                                () => _stages[realIdx]['swiss_rounds'] =
-                                    int.tryParse(v!),
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        _buildStageField(
-                          label: "Kiek žaidėjų išeina į kitą etapą iš grupės?",
-                          help: QortFormHelpTexts.stageAdvancing,
-                          child: _buildDropdown(
-                            "Išeinančių skaičius",
-                            (_stages[realIdx]['advancing_players'] ?? 2)
-                                .toString(),
-                            ["1", "2", "3", "4", "8"],
-                            (v) => setState(
-                              () => _stages[realIdx]['advancing_players'] =
-                                  int.parse(v!),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          "Taškų sistema",
-                          style: TextStyle(
-                            color: Colors.orange,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        _buildStageField(
-                          label: "Ar galimos lygiosios?",
-                          help: QortFormHelpTexts.stageAllowTies,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Switch(
-                                value: stage['allow_ties'] ?? false,
-                                activeThumbColor: Colors.orange,
-                                inactiveThumbColor: QortColors.textSecondary,
-                                onChanged: (val) => setState(
-                                  () => _stages[realIdx]['allow_ties'] = val,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildStageField(
-                                label: "Pergalė",
-                                help: QortFormHelpTexts.stagePointsWin,
-                                child: _buildDropdown(
-                                  "Pergalė",
-                                  (stage['points_for_win'] ?? 3).toString(),
-                                  ["1", "2", "3", "4", "5"],
-                                  (v) => setState(
-                                    () => _stages[realIdx]['points_for_win'] =
-                                        int.parse(v!),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (stage['allow_ties'] == true) ...[
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _buildStageField(
-                                  label: "Lygiosios",
-                                  help: QortFormHelpTexts.stagePointsTie,
-                                  child: _buildDropdown(
-                                    "Lygiosios",
-                                    (stage['points_for_tie'] ?? 1).toString(),
-                                    ["0", "1", "2"],
-                                    (v) => setState(
-                                      () => _stages[realIdx]['points_for_tie'] =
-                                          int.parse(v!),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _buildStageField(
-                                label: "Pralaimėjimas",
-                                help: QortFormHelpTexts.stagePointsLoss,
-                                child: _buildDropdown(
-                                  "Pralaimėjimas",
-                                  (stage['points_for_loss'] ?? 0).toString(),
-                                  ["0", "1", "2"],
-                                  (v) => setState(
-                                    () => _stages[realIdx]['points_for_loss'] =
-                                        int.parse(v!),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-
-                      if (format.contains("Elimination") ||
-                          format.contains("Atkrintamosios") ||
-                          format.contains("Kvalifikacija") ||
-                          format.contains("Paguodos")) ...[
-                        const SizedBox(height: 20),
-                        const Divider(color: QortColors.border),
-                        const SizedBox(height: 15),
-                        _buildStageField(
-                          label: "Kiek vietų išžaisti?",
-                          help: QortFormHelpTexts.stagePlayoffPlaces,
-                          child: _buildDropdown(
-                            "Vietos",
-                            stage['playoff_places'] ?? "Tik nugalėtoją",
-                            _placesOptions,
-                            (v) => setState(
-                              () => _stages[realIdx]['playoff_places'] = v!,
-                            ),
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 20),
-                      const Divider(color: QortColors.border),
-                      const SizedBox(height: 15),
-                      const Row(
-                        children: [
-                          Icon(
-                            LucideIcons.gitMerge,
-                            color: Colors.green,
-                            size: 16,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            "KRYŽKELĖS (Kur keliauja žaidėjai po etapo?)",
-                            style: TextStyle(
-                              color: Colors.green,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 15),
-
-                      _buildStageField(
-                        label: '🏆 KUR KELIAUJA LAIMĖTOJAI?',
-                        help: QortFormHelpTexts.stageAdvanceTo,
-                        labelStyle: GoogleFonts.bebasNeue(
-                          color: QortDesignSystem.training,
-                          fontSize: 14,
-                          letterSpacing: 1,
-                        ),
-                        child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 15,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: QortDesignSystem.training.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: QortDesignSystem.training.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: validRoutingIds.contains(stage['advance_to'])
-                                ? stage['advance_to']
-                                : 'none',
-                            isExpanded: true,
-                            dropdownColor: QortColors.surface,
-                            style: const TextStyle(
-                              color: QortColors.textPrimary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            items: _buildRoutingDropdownItems(
-                              division: division,
-                              excludeStageId: stageId,
-                              forAdvance: true,
-                            ),
-                            onChanged: (v) => setState(
-                              () => _stages[realIdx]['advance_to'] = v!,
-                            ),
-                          ),
-                        ),
-                      ),
-                      ),
-
-                      const SizedBox(height: 12),
-                      _buildStageField(
-                        label: '💔 KUR KELIAUJA PRALAIMĖTOJAI?',
-                        help: QortFormHelpTexts.stageDropTo,
-                        labelStyle: GoogleFonts.bebasNeue(
-                          color: QortDesignSystem.error,
-                          fontSize: 14,
-                          letterSpacing: 1,
-                        ),
-                        child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 15,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: QortDesignSystem.error.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: QortDesignSystem.error.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: validRoutingIds.contains(stage['drop_to'])
-                                ? stage['drop_to']
-                                : 'none',
-                            isExpanded: true,
-                            dropdownColor: QortColors.surface,
-                            style: const TextStyle(
-                              color: QortColors.textPrimary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            items: _buildRoutingDropdownItems(
-                              division: division,
-                              excludeStageId: stageId,
-                              forAdvance: false,
-                            ),
-                            onChanged: (v) => setState(
-                              () => _stages[realIdx]['drop_to'] = v!,
-                            ),
-                          ),
-                        ),
-                      ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+        const SizedBox(height: 12),
+        if (ownStages.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'Pasirinkite, kaip vyks turnyras: etapai bus sukurti patys, o '
+              'pakeisti juos galėsite bet kada iki mačų sudarymo.',
+              style: TextStyle(color: p.textSecondary, height: 1.4),
             ),
           ),
-              _buildStageRoutingFlow(
-                advanceTo: rawAdvanceTo,
-                dropTo: rawDropTo,
-                divStages: divStagesTyped,
-              ),
-              const SizedBox(height: 20),
-            ],
-          );
-        }),
-
-        if (!isCompleted)
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 15),
-                side: BorderSide(color: Colors.blue.withOpacity(0.5)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              icon: const Icon(LucideIcons.plus, color: Colors.blue),
-              label: const Text(
-                "PRIDĖTI NAUJĄ ETAPĄ ŠIAM DIVIZIONUI",
-                style: TextStyle(
-                  color: Colors.blue,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              onPressed: () => _openAddStageWizard(division),
-            ),
+        for (final stage in ownStages)
+          StageSettingsCard(
+            key: ValueKey(stage['id']),
+            stage: stage,
+            stages: ownStages,
+            flow: flows[stage['id'].toString()]!,
+            problems: problems[stage['id'].toString()] ?? const [],
+            started: _stageStarted(stage),
+            closed: isCompleted,
+            initiallyOpen: _openStages.contains(stage['id'].toString()),
+            onChanged: () => setState(() {}),
+            onDelete: () => _deleteStage(stage),
+            onPickDate: (field) =>
+                _selectStageDate(_stages.indexOf(stage), field),
+            onCreateTarget: (link) =>
+                _addStage(division, from: stage, link: link),
           ),
+        if (!isCompleted) ...[
+          if (!started)
+            ownStages.isEmpty
+                ? ElevatedButton.icon(
+                    onPressed: () => _openTemplates(division),
+                    icon: const Icon(LucideIcons.layoutTemplate, size: 18),
+                    label: const Text('Pasirinkti turnyro eigą'),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: () => _openTemplates(division),
+                    icon: const Icon(LucideIcons.layoutTemplate, size: 18),
+                    label: const Text('Pasirinkti kitą turnyro eigą'),
+                  ),
+          TextButton.icon(
+            onPressed: () => _addStage(division),
+            icon: const Icon(LucideIcons.plus, size: 18),
+            label: const Text('Pridėti etapą rankiniu būdu'),
+          ),
+        ],
 
         if (!isCompleted)
           Padding(
@@ -4709,25 +3781,6 @@ class _AdminTournamentControlScreenState
             ),
           ),
 
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            children: [
-              Icon(LucideIcons.info, size: 16, color: QortColors.textSecondary),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Slinkite žemyn — apačioje taškų sistema, kryžkelės ir veiksmai.',
-                  style: TextStyle(
-                    color: QortColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
         const SizedBox(height: 24),
         Text(
           "DIVIZIONO VEIKSMAI",
@@ -4762,7 +3815,7 @@ class _AdminTournamentControlScreenState
           if (!isCompleted)
             ...divStages.map((stage) {
               bool hasActiveMatches =
-                  _isLadderFormat(stage['format']?.toString() ?? '')
+                  TournamentEngine.isLadderFormat(stage['format']?.toString() ?? '')
                       ? ladderStarted
                       : divMatches.any((m) => m['stage'] == stage['id']);
               bool hasRouting =
@@ -4873,80 +3926,6 @@ class _AdminTournamentControlScreenState
           // --------------------------------
         ],
       ],
-    );
-  }
-
-  Widget _buildStageField({
-    required String label,
-    required String help,
-    required Widget child,
-    Widget? trailing,
-    TextStyle? labelStyle,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: QortFieldHelpLabel(
-                label: label,
-                help: help,
-                labelStyle: labelStyle ??
-                    const TextStyle(
-                      color: QortColors.textSecondary,
-                      fontSize: 12,
-                    ),
-              ),
-            ),
-            if (trailing != null) trailing,
-          ],
-        ),
-        child,
-      ],
-    );
-  }
-
-  Widget _buildStageFormatDropdown(String value, int realIdx) {
-    final items = List<String>.from(_allFormats);
-    if (!items.contains(value)) items.add(value);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
-      decoration: BoxDecoration(
-        color: QortColors.background,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          dropdownColor: QortColors.background,
-          style: const TextStyle(color: QortColors.textPrimary, fontSize: 14),
-          items: items.map((format) {
-            final comingSoon = _isComingSoonFormat(format);
-            return DropdownMenuItem<String>(
-              value: format,
-              enabled: !comingSoon,
-              child: Text(
-                _formatDropdownLabel(format),
-                style: TextStyle(
-                  color: comingSoon ? QortColors.textSecondary : QortColors.textPrimary,
-                ),
-              ),
-            );
-          }).toList(),
-          onChanged: (selected) {
-            if (selected == null) return;
-            if (_isComingSoonFormat(selected)) {
-              _showComingSoonFormatNotice();
-              return;
-            }
-            setState(() => _stages[realIdx]['format'] = selected);
-          },
-        ),
-      ),
     );
   }
 
@@ -5216,1575 +4195,6 @@ class _BulkScheduleScreenState extends State<BulkScheduleScreen> {
               }),
               ],
             ),
-    );
-  }
-}
-
-typedef _WizardRoutingItemsBuilder = List<DropdownMenuItem<String>> Function({
-  required String division,
-  required String excludeStageId,
-  required bool forAdvance,
-  required List<Map<String, dynamic>> extraStages,
-});
-
-typedef _CreateDefaultStageFn = Map<String, dynamic> Function(
-  int index,
-  String division,
-);
-
-typedef _WizardRoutingLabelFn = String? Function(
-  String targetId,
-  List<Map<String, dynamic>> extraStages,
-);
-
-// ── Turnyro etapų medžio diagrama ──
-
-class _TreeStageNode {
-  static const boxWidth = 128.0;
-  static const boxHeight = 56.0;
-
-  final String id;
-  final String label;
-  final String format;
-  final String participantsHint;
-  final bool isDraft;
-  final bool isDeferred;
-  Offset position;
-
-  _TreeStageNode({
-    required this.id,
-    required this.label,
-    required this.format,
-    required this.participantsHint,
-    this.isDraft = false,
-    this.isDeferred = false,
-    this.position = Offset.zero,
-  });
-}
-
-class _TreeEdge {
-  final Offset from;
-  final Offset to;
-  final bool isAdvance;
-
-  const _TreeEdge({
-    required this.from,
-    required this.to,
-    required this.isAdvance,
-  });
-}
-
-class _TreeLayoutResult {
-  final List<_TreeStageNode> nodes;
-  final List<_TreeEdge> edges;
-  final double width;
-  final double height;
-
-  const _TreeLayoutResult({
-    required this.nodes,
-    required this.edges,
-    required this.width,
-    required this.height,
-  });
-}
-
-class _TreeLayoutEngine {
-  static const _hGap = 28.0;
-  static const _vGap = 52.0;
-  static const _pad = 16.0;
-
-  static String _participantsHint(Map<String, dynamic> stage) {
-    final initial = stage['initial_participants'];
-    if (initial != null) return '$initial dalyv.';
-    final groups = (stage['group_count'] as num?)?.toInt();
-    final adv = (stage['advancing_players'] as num?)?.toInt();
-    if (groups != null && adv != null) {
-      return '$groups grp. × top $adv';
-    }
-    return '—';
-  }
-
-  static _TreeLayoutResult compute({
-    required List<Map<String, dynamic>> stages,
-    String? draftStageId,
-  }) {
-    if (stages.isEmpty) {
-      return const _TreeLayoutResult(
-        nodes: [],
-        edges: [],
-        width: 200,
-        height: 80,
-      );
-    }
-
-    final stageById = <String, Map<String, dynamic>>{};
-    for (final s in stages) {
-      stageById[s['id'].toString()] = s;
-    }
-
-    final childRefs = <String>{};
-    final childrenOf = <String, List<({String id, bool advance})>>{};
-
-    void linkChild(String parentId, String rawTarget, bool advance) {
-      if (rawTarget == 'none') return;
-      final childId = rawTarget == 'later'
-          ? '_later_${advance ? 'adv' : 'drop'}_$parentId'
-          : rawTarget;
-      childrenOf.putIfAbsent(parentId, () => []);
-      if (childrenOf[parentId]!.any((c) => c.id == childId)) return;
-      childrenOf[parentId]!.add((id: childId, advance: advance));
-      if (!childId.startsWith('_later_')) {
-        childRefs.add(childId);
-      }
-    }
-
-    for (final s in stages) {
-      final id = s['id'].toString();
-      linkChild(id, s['advance_to']?.toString() ?? 'none', true);
-      linkChild(id, s['drop_to']?.toString() ?? 'none', false);
-    }
-
-    var roots = stageById.keys.where((id) => !childRefs.contains(id)).toList();
-    if (roots.isEmpty) roots = [stageById.keys.first];
-
-    final nodes = <_TreeStageNode>[];
-    final edges = <_TreeEdge>[];
-    var cursorX = _pad;
-
-    for (final rootId in roots) {
-      cursorX += _layoutSubtree(
-        rootId: rootId,
-        stageById: stageById,
-        childrenOf: childrenOf,
-        draftStageId: draftStageId,
-        depth: 0,
-        leftX: cursorX,
-        nodes: nodes,
-        edges: edges,
-      );
-      cursorX += _hGap;
-    }
-
-    var maxX = _pad * 2;
-    var maxY = _pad * 2;
-    for (final n in nodes) {
-      maxX = max(maxX, n.position.dx + _TreeStageNode.boxWidth + _pad);
-      maxY = max(maxY, n.position.dy + _TreeStageNode.boxHeight + _pad);
-    }
-
-    return _TreeLayoutResult(
-      nodes: nodes,
-      edges: edges,
-      width: maxX,
-      height: maxY,
-    );
-  }
-
-  static double _layoutSubtree({
-    required String rootId,
-    required Map<String, Map<String, dynamic>> stageById,
-    required Map<String, List<({String id, bool advance})>> childrenOf,
-    required String? draftStageId,
-    required int depth,
-    required double leftX,
-    required List<_TreeStageNode> nodes,
-    required List<_TreeEdge> edges,
-  }) {
-    final children = childrenOf[rootId] ?? [];
-
-    if (children.isEmpty) {
-      _addNode(
-        rootId: rootId,
-        stageById: stageById,
-        draftStageId: draftStageId,
-        depth: depth,
-        x: leftX,
-        nodes: nodes,
-      );
-      return _TreeStageNode.boxWidth;
-    }
-
-    var childLeft = leftX;
-    final childCenters = <double>[];
-    for (final child in children) {
-      final w = _layoutSubtree(
-        rootId: child.id,
-        stageById: stageById,
-        childrenOf: childrenOf,
-        draftStageId: draftStageId,
-        depth: depth + 1,
-        leftX: childLeft,
-        nodes: nodes,
-        edges: edges,
-      );
-      childCenters.add(childLeft + w / 2);
-      childLeft += w + _hGap;
-    }
-
-    final subtreeWidth = childLeft - leftX - _hGap;
-    final parentCenterX = (childCenters.first + childCenters.last) / 2;
-    final parentX = parentCenterX - _TreeStageNode.boxWidth / 2;
-
-    final parentNode = _addNode(
-      rootId: rootId,
-      stageById: stageById,
-      draftStageId: draftStageId,
-      depth: depth,
-      x: parentX,
-      nodes: nodes,
-    );
-
-    for (var i = 0; i < children.length; i++) {
-      final child = children[i];
-      final childNode = nodes.firstWhere((n) => n.id == child.id);
-      final from = Offset(
-        parentNode.position.dx + _TreeStageNode.boxWidth / 2,
-        parentNode.position.dy + _TreeStageNode.boxHeight,
-      );
-      final to = Offset(
-        childNode.position.dx + _TreeStageNode.boxWidth / 2,
-        childNode.position.dy,
-      );
-      edges.add(_TreeEdge(from: from, to: to, isAdvance: child.advance));
-    }
-
-    return subtreeWidth;
-  }
-
-  static _TreeStageNode _addNode({
-    required String rootId,
-    required Map<String, Map<String, dynamic>> stageById,
-    required String? draftStageId,
-    required int depth,
-    required double x,
-    required List<_TreeStageNode> nodes,
-  }) {
-    if (nodes.any((n) => n.id == rootId)) {
-      return nodes.firstWhere((n) => n.id == rootId);
-    }
-
-    final isDeferred = rootId.startsWith('_later_');
-    Map<String, dynamic>? stage = stageById[rootId];
-    late _TreeStageNode node;
-
-    if (isDeferred) {
-      node = _TreeStageNode(
-        id: rootId,
-        label: 'Sekantis etapas',
-        format: 'Sukursiu vėliau',
-        participantsHint: '—',
-        isDeferred: true,
-        position: Offset(x, _pad + depth * (_TreeStageNode.boxHeight + _vGap)),
-      );
-    } else {
-      stage ??= {'id': rootId, 'name': 'Etapas', 'format': ''};
-      node = _TreeStageNode(
-        id: rootId,
-        label: stage['name']?.toString() ?? 'Etapas',
-        format: stage['format']?.toString() ?? '',
-        participantsHint: _participantsHint(stage),
-        isDraft: rootId == draftStageId,
-        position: Offset(x, _pad + depth * (_TreeStageNode.boxHeight + _vGap)),
-      );
-    }
-
-    nodes.add(node);
-    return node;
-  }
-}
-
-class _TournamentTreePainter extends CustomPainter {
-  final List<_TreeEdge> edges;
-
-  _TournamentTreePainter({required this.edges});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final edge in edges) {
-      final paint = Paint()
-        ..color = edge.isAdvance
-            ? QortDesignSystem.training
-            : QortDesignSystem.error
-        ..strokeWidth = 2
-        ..style = PaintingStyle.stroke;
-
-      final midY = (edge.from.dy + edge.to.dy) / 2;
-      final path = Path()
-        ..moveTo(edge.from.dx, edge.from.dy)
-        ..lineTo(edge.from.dx, midY)
-        ..lineTo(edge.to.dx, midY)
-        ..lineTo(edge.to.dx, edge.to.dy);
-      canvas.drawPath(path, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TournamentTreePainter oldDelegate) =>
-      oldDelegate.edges != edges;
-}
-
-class _TournamentTreeDiagram extends StatelessWidget {
-  final List<Map<String, dynamic>> savedStages;
-  final Map<String, dynamic> draftStage;
-  final List<Map<String, dynamic>> pendingChildStages;
-
-  const _TournamentTreeDiagram({
-    required this.savedStages,
-    required this.draftStage,
-    required this.pendingChildStages,
-  });
-
-  List<Map<String, dynamic>> get _allStages {
-    final seen = <String>{};
-    final list = <Map<String, dynamic>>[];
-    for (final s in [
-      ...savedStages,
-      ...pendingChildStages,
-      draftStage,
-    ]) {
-      final id = s['id'].toString();
-      if (seen.add(id)) list.add(s);
-    }
-    return list;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final layout = _TreeLayoutEngine.compute(
-      stages: _allStages,
-      draftStageId: draftStage['id'].toString(),
-    );
-
-    if (layout.nodes.isEmpty) {
-      return Container(
-        height: 80,
-        alignment: Alignment.center,
-        child: const Text(
-          'Pridėk etapą — medis pasirodys čia.',
-          style: TextStyle(color: QortDesignSystem.textMuted, fontSize: 12),
-        ),
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: QortColors.background,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: QortColors.border),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.vertical,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(8),
-          child: SizedBox(
-            width: layout.width,
-            height: layout.height,
-            child: Stack(
-              children: [
-                CustomPaint(
-                  size: Size(layout.width, layout.height),
-                  painter: _TournamentTreePainter(edges: layout.edges),
-                ),
-                ...layout.nodes.map((node) {
-                  final borderColor = node.isDraft
-                      ? QortDesignSystem.training
-                      : node.isDeferred
-                          ? const Color(0xFFF59E0B)
-                          : QortColors.border;
-                  return Positioned(
-                    left: node.position.dx,
-                    top: node.position.dy,
-                    child: Tooltip(
-                      message: '${node.label}\n${node.format}\n'
-                          '${node.participantsHint}',
-                      child: Container(
-                        width: _TreeStageNode.boxWidth,
-                        height: _TreeStageNode.boxHeight,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: node.isDraft
-                              ? QortDesignSystem.training
-                                  .withValues(alpha: 0.12)
-                              : QortColors.surface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: borderColor,
-                            width: node.isDraft ? 2 : 1,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              node.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: QortColors.textPrimary,
-                                fontSize: 11,
-                                fontWeight: node.isDraft
-                                    ? FontWeight.bold
-                                    : FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              node.isDeferred
-                                  ? 'vėliau'
-                                  : node.participantsHint,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: QortDesignSystem.textMuted,
-                                fontSize: 9,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AddStageWizardSheet extends StatefulWidget {
-  final String division;
-  final Map<String, dynamic> initialDraft;
-  final List<Map<String, dynamic>> existingStages;
-  final _CreateDefaultStageFn createDefaultStage;
-  final List<String> allFormats;
-  final Set<String> comingSoonFormats;
-  final List<String> placesOptions;
-  final String Function(String format) formatDropdownLabel;
-  final String Function(String format) formatDescription;
-  final bool Function(String format) isLadderFormat;
-  final bool Function(String format) isComingSoonFormat;
-  final VoidCallback onComingSoonFormat;
-  final _WizardRoutingItemsBuilder buildRoutingItems;
-  final _WizardRoutingLabelFn routingTargetLabelForId;
-
-  const _AddStageWizardSheet({
-    required this.division,
-    required this.initialDraft,
-    required this.existingStages,
-    required this.createDefaultStage,
-    required this.allFormats,
-    required this.comingSoonFormats,
-    required this.placesOptions,
-    required this.formatDropdownLabel,
-    required this.formatDescription,
-    required this.isLadderFormat,
-    required this.isComingSoonFormat,
-    required this.onComingSoonFormat,
-    required this.buildRoutingItems,
-    required this.routingTargetLabelForId,
-  });
-
-  @override
-  State<_AddStageWizardSheet> createState() => _AddStageWizardSheetState();
-}
-
-class _AddStageWizardSheetState extends State<_AddStageWizardSheet> {
-  static const _stepLabels = [
-    'Pagrindinis',
-    'Nustatymai',
-    'Kryžkelės',
-    'Peržiūra',
-  ];
-
-  late Map<String, dynamic> _draft;
-  int _step = 0;
-  bool _step2Skipped = false;
-  final List<Map<String, dynamic>> _pendingChildStages = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _draft = Map<String, dynamic>.from(widget.initialDraft);
-    _draft.putIfAbsent('advance_to', () => 'none');
-    _draft.putIfAbsent('drop_to', () => 'none');
-    if (!_draft.containsKey('advance_mode')) {
-      _draft['advance_mode'] = switch (_draft['advance_to']?.toString()) {
-        'later' => 'later',
-        'none' => 'final',
-        _ => 'existing',
-      };
-    }
-    if (!_draft.containsKey('drop_mode')) {
-      _draft['drop_mode'] = switch (_draft['drop_to']?.toString()) {
-        'later' => 'later',
-        'none' => 'out',
-        _ => 'existing',
-      };
-    }
-  }
-
-  List<String> _routingTargetIds({required bool forAdvance}) {
-    final items = widget.buildRoutingItems(
-      division: widget.division,
-      excludeStageId: _draftId,
-      forAdvance: forAdvance,
-      extraStages: [..._pendingChildStages],
-    );
-    return items
-        .map((i) => i.value)
-        .whereType<String>()
-        .where((v) => v != 'none' && v != 'later')
-        .toList();
-  }
-
-  List<Map<String, dynamic>> get _extraStagesForRouting => [
-        ..._pendingChildStages,
-      ];
-
-  String get _format => _draft['format']?.toString() ?? 'Round Robin (Grupės)';
-
-  String get _draftId => _draft['id'].toString();
-
-  bool get _skipFormatSettingsStep => widget.isLadderFormat(_format);
-
-  bool get _hasGroupSettings =>
-      _format.contains('Grupės') || _format.contains('Swiss');
-
-  bool get _hasEliminationSettings =>
-      _format.contains('Elimination') ||
-      _format.contains('Atkrintamosios') ||
-      _format.contains('Kvalifikacija') ||
-      _format.contains('Paguodos');
-
-  void _goNext() {
-    if (_step == 0) {
-      final name = _draft['name']?.toString().trim() ?? '';
-      if (name.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Įveskite etapo pavadinimą.'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-        return;
-      }
-      if (_skipFormatSettingsStep) {
-        setState(() {
-          _step2Skipped = true;
-          _step = 2;
-        });
-        return;
-      }
-      setState(() {
-        _step2Skipped = false;
-        _step = 1;
-      });
-      return;
-    }
-    if (_step == 1) {
-      setState(() => _step = 2);
-      return;
-    }
-    if (_step == 2) {
-      setState(() => _step = 3);
-    }
-  }
-
-  void _goBack() {
-    if (_step == 2 && _step2Skipped) {
-      setState(() => _step = 0);
-      return;
-    }
-    if (_step == 2) {
-      setState(() => _step = 1);
-      return;
-    }
-    if (_step == 1) {
-      setState(() => _step = 0);
-      return;
-    }
-    if (_step == 3) {
-      setState(() => _step = 2);
-    }
-  }
-
-  void _confirmAdd() {
-    // Parent (pvz. grupės) PIRMAS, child etapai po jo — ne atvirkščiai.
-    final children = _pendingChildStages
-        .map((s) => Map<String, dynamic>.from(s))
-        .toList();
-    children.sort(
-      (a, b) => TournamentStageOrder.formatRank(a)
-          .compareTo(TournamentStageOrder.formatRank(b)),
-    );
-    final stages = [
-      Map<String, dynamic>.from(_draft),
-      ...children,
-    ];
-    Navigator.pop(context, stages);
-  }
-
-  void _applyRoutingMode({
-    required String modeKey,
-    required String targetKey,
-    required String mode,
-    required bool forAdvance,
-  }) {
-    setState(() {
-      _draft[modeKey] = mode;
-      switch (mode) {
-        case 'final':
-        case 'out':
-          _draft[targetKey] = 'none';
-          break;
-        case 'later':
-          _draft[targetKey] = 'later';
-          break;
-        case 'existing':
-          final ids = _routingTargetIds(forAdvance: forAdvance);
-          final current = _draft[targetKey]?.toString();
-          if (current == null ||
-              current == 'none' ||
-              current == 'later' ||
-              !ids.contains(current)) {
-            _draft[targetKey] = ids.isNotEmpty ? ids.first : 'none';
-            if (ids.isEmpty) {
-              _draft[modeKey] = forAdvance ? 'final' : 'out';
-            }
-          }
-          break;
-        case 'create_now':
-          break;
-      }
-    });
-  }
-
-  Future<void> _openChildWizard(String targetKey) async {
-    final forAdvance = targetKey == 'advance_to';
-    final nextIndex =
-        widget.existingStages.length + _pendingChildStages.length + 1;
-    final childDraft = widget.createDefaultStage(nextIndex, widget.division);
-    childDraft['id'] =
-        'stage_${DateTime.now().millisecondsSinceEpoch}_$nextIndex';
-    childDraft['name'] = forAdvance ? 'Finalas' : 'Paguodos turnyras';
-    childDraft['format'] = 'Single Elimination (Atkrintamosios)';
-    childDraft['playoff_places'] =
-        forAdvance ? 'Dėl 3 vietos' : 'Visas vietos (5, 7, 9...)';
-
-    final result =
-        await Navigator.of(context, rootNavigator: true).push<List<Map<String, dynamic>>>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (ctx) => Scaffold(
-          backgroundColor: QortColors.surface,
-          body: SafeArea(
-            child: _AddStageWizardSheet(
-              division: widget.division,
-              initialDraft: childDraft,
-              existingStages: [
-                ...widget.existingStages,
-                ..._pendingChildStages,
-                Map<String, dynamic>.from(_draft),
-              ],
-              createDefaultStage: widget.createDefaultStage,
-              allFormats: widget.allFormats,
-              comingSoonFormats: widget.comingSoonFormats,
-              placesOptions: widget.placesOptions,
-              formatDropdownLabel: widget.formatDropdownLabel,
-              formatDescription: widget.formatDescription,
-              isLadderFormat: widget.isLadderFormat,
-              isComingSoonFormat: widget.isComingSoonFormat,
-              onComingSoonFormat: widget.onComingSoonFormat,
-              buildRoutingItems: widget.buildRoutingItems,
-              routingTargetLabelForId: widget.routingTargetLabelForId,
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (!mounted || result == null || result.isEmpty) return;
-
-    setState(() {
-      for (final stage in result) {
-        final id = stage['id'].toString();
-        if (!_pendingChildStages.any((s) => s['id'].toString() == id) &&
-            id != _draftId) {
-          _pendingChildStages.add(Map<String, dynamic>.from(stage));
-        }
-      }
-      final created = result.last;
-      _draft[targetKey] = created['id'];
-      _draft[forAdvance ? 'advance_mode' : 'drop_mode'] = 'existing';
-    });
-  }
-
-  Widget _buildExistingTargetDropdown({
-    required String targetKey,
-    required bool forAdvance,
-  }) {
-    final accent =
-        forAdvance ? QortDesignSystem.training : QortDesignSystem.error;
-    final value = _draft[targetKey]?.toString() ?? 'none';
-    final items = widget.buildRoutingItems(
-      division: widget.division,
-      excludeStageId: _draftId,
-      forAdvance: forAdvance,
-      extraStages: _extraStagesForRouting,
-    );
-    final filteredItems = items
-        .where((i) => i.value != 'none' && i.value != 'later')
-        .toList();
-    final validItemValues =
-        filteredItems.map((i) => i.value).whereType<String>().toList();
-    var dropdownValue = value;
-    if (!validItemValues.contains(dropdownValue)) {
-      dropdownValue =
-          validItemValues.isNotEmpty ? validItemValues.first : 'none';
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 8, top: 4, bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-          color: accent.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: accent.withValues(alpha: 0.45)),
-        ),
-        child: filteredItems.isEmpty
-            ? const Text(
-                'Nėra kitų etapų — sukurk naują arba pasirink „vėliau“.',
-                style: TextStyle(fontSize: 12, color: QortColors.textSecondary),
-              )
-            : DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: validItemValues.contains(dropdownValue)
-                      ? dropdownValue
-                      : validItemValues.first,
-                  isExpanded: true,
-                  dropdownColor: QortColors.surface,
-                  items: filteredItems,
-                  onChanged: (v) => setState(() => _draft[targetKey] = v),
-                ),
-              ),
-      ),
-    );
-  }
-
-  Widget _buildRoutingChoiceSection({
-    required String title,
-    required Color accent,
-    required String modeKey,
-    required String targetKey,
-    required bool forAdvance,
-    required List<(String mode, String label)> options,
-  }) {
-    final mode = _draft[modeKey]?.toString() ??
-        (forAdvance ? 'final' : 'out');
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: GoogleFonts.bebasNeue(
-            color: accent,
-            fontSize: 14,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 8),
-        ...options.map((opt) {
-          return RadioListTile<String>(
-            value: opt.$1,
-            groupValue: mode,
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            activeColor: accent,
-            title: Text(opt.$2, style: const TextStyle(fontSize: 13)),
-            onChanged: (v) {
-              if (v == null) return;
-              if (v == 'create_now') {
-                _openChildWizard(targetKey);
-                return;
-              }
-              _applyRoutingMode(
-                modeKey: modeKey,
-                targetKey: targetKey,
-                mode: v,
-                forAdvance: forAdvance,
-              );
-            },
-          );
-        }),
-        if (mode == 'existing')
-          _buildExistingTargetDropdown(
-            targetKey: targetKey,
-            forAdvance: forAdvance,
-          ),
-      ],
-    );
-  }
-
-  Widget _wizardDropdown({
-    required String value,
-    required List<String> items,
-    required ValueChanged<String?> onChanged,
-  }) {
-    final options = List<String>.from(items);
-    if (!options.contains(value)) options.add(value);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
-      decoration: BoxDecoration(
-        color: QortColors.background,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: QortColors.border),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          dropdownColor: QortColors.surface,
-          style: const TextStyle(
-            color: QortColors.textPrimary,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
-          items: options
-              .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-              .toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStepIndicator() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      child: Column(
-        children: [
-          Row(
-            children: List.generate(4 * 2 - 1, (i) {
-              if (i.isOdd) {
-                final lineStep = i ~/ 2;
-                final isPast = lineStep < _step;
-                return Expanded(
-                  child: Container(
-                    height: 2,
-                    color: isPast
-                        ? QortDesignSystem.training.withValues(alpha: 0.5)
-                        : QortDesignSystem.borderSubtle,
-                  ),
-                );
-              }
-              final stepIndex = i ~/ 2;
-              final isCurrent = stepIndex == _step;
-              final isPast = stepIndex < _step;
-              final isSkipped =
-                  stepIndex == 1 && _step2Skipped && _step >= 2;
-
-              Color fillColor;
-              Color borderColor;
-              if (isCurrent) {
-                fillColor = QortDesignSystem.training;
-                borderColor = QortDesignSystem.training;
-              } else if (isPast || isSkipped) {
-                fillColor = QortDesignSystem.textMuted;
-                borderColor = QortDesignSystem.textMuted;
-              } else {
-                fillColor = Colors.transparent;
-                borderColor = QortDesignSystem.borderDefault;
-              }
-
-              return Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: fillColor,
-                  border: Border.all(color: borderColor, width: 2),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  '${stepIndex + 1}',
-                  style: TextStyle(
-                    color: isCurrent || isPast || isSkipped
-                        ? QortColors.textPrimary
-                        : QortDesignSystem.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              );
-            }),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: List.generate(
-              4,
-              (i) => Expanded(
-                child: Text(
-                  _stepLabels[i],
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: i == _step
-                        ? QortDesignSystem.training
-                        : QortDesignSystem.textMuted,
-                    fontSize: 10,
-                    fontWeight: i == _step ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStep1Basic() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'PAGRINDINIS',
-          style: GoogleFonts.bebasNeue(
-            color: QortColors.textPrimary,
-            fontSize: 22,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 24),
-        Text(
-          'Etapo pavadinimas',
-          style: GoogleFonts.bebasNeue(
-            color: QortDesignSystem.textSecondary,
-            fontSize: 13,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: TextEditingController(text: _draft['name']?.toString())
-            ..selection = TextSelection.collapsed(
-              offset: (_draft['name']?.toString() ?? '').length,
-            ),
-          onChanged: (v) => _draft['name'] = v,
-          style: const TextStyle(
-            color: QortColors.textPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: QortColors.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: QortColors.border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: QortColors.border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(
-                color: QortDesignSystem.training.withValues(alpha: 0.7),
-              ),
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
-        ),
-        const SizedBox(height: 32),
-        Text(
-          'Etapo formatas',
-          style: GoogleFonts.bebasNeue(
-            color: QortDesignSystem.textSecondary,
-            fontSize: 13,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
-          decoration: BoxDecoration(
-            color: QortColors.background,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: QortColors.border),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: _format,
-              isExpanded: true,
-              dropdownColor: QortColors.surface,
-              style: const TextStyle(
-                color: QortColors.textPrimary,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-              items: widget.allFormats.map((format) {
-                final comingSoon = widget.isComingSoonFormat(format);
-                return DropdownMenuItem<String>(
-                  value: format,
-                  enabled: !comingSoon,
-                  child: Text(
-                    widget.formatDropdownLabel(format),
-                    style: TextStyle(
-                      color: comingSoon
-                          ? QortColors.textSecondary
-                          : QortColors.textPrimary,
-                    ),
-                  ),
-                );
-              }).toList(),
-              onChanged: (selected) {
-                if (selected == null) return;
-                if (widget.isComingSoonFormat(selected)) {
-                  widget.onComingSoonFormat();
-                  return;
-                }
-                setState(() => _draft['format'] = selected);
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: QortDesignSystem.training.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: QortDesignSystem.training.withValues(alpha: 0.25),
-            ),
-          ),
-          child: Text(
-            widget.formatDescription(_format),
-            style: const TextStyle(
-              color: QortColors.textSecondary,
-              fontSize: 13,
-              height: 1.45,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStep2FormatSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'FORMATO NUSTATYMAI',
-          style: GoogleFonts.bebasNeue(
-            color: QortColors.textPrimary,
-            fontSize: 22,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _format,
-          style: const TextStyle(
-            color: QortDesignSystem.textMuted,
-            fontSize: 12,
-          ),
-        ),
-        const SizedBox(height: 24),
-        if (_hasGroupSettings) ...[
-          Text(
-            'Į kiek grupių dalinsime?',
-            style: GoogleFonts.bebasNeue(
-              color: QortDesignSystem.textSecondary,
-              fontSize: 13,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _wizardDropdown(
-            value: (_draft['group_count'] ?? 2).toString(),
-            items: const ['1', '2', '3', '4', '6', '8'],
-            onChanged: (v) =>
-                setState(() => _draft['group_count'] = int.parse(v!)),
-          ),
-          if (_format.contains('Swiss')) ...[
-            const SizedBox(height: 28),
-            Text(
-              'Kiek ratų žaisti?',
-              style: GoogleFonts.bebasNeue(
-                color: QortDesignSystem.textSecondary,
-                fontSize: 13,
-                letterSpacing: 1,
-              ),
-            ),
-            const SizedBox(height: 10),
-            _wizardDropdown(
-              value: _draft['swiss_rounds']?.toString() ?? _autoSwissRounds,
-              items: const [_autoSwissRounds, '2', '3', '4', '5', '6', '7'],
-              onChanged: (v) =>
-                  setState(() => _draft['swiss_rounds'] = int.tryParse(v!)),
-            ),
-          ],
-          const SizedBox(height: 28),
-          Text(
-            'Kiek žaidėjų išeina į kitą etapą iš grupės?',
-            style: GoogleFonts.bebasNeue(
-              color: QortDesignSystem.textSecondary,
-              fontSize: 13,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _wizardDropdown(
-            value: (_draft['advancing_players'] ?? 2).toString(),
-            items: const ['1', '2', '3', '4', '8'],
-            onChanged: (v) =>
-                setState(() => _draft['advancing_players'] = int.parse(v!)),
-          ),
-          const SizedBox(height: 28),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Ar galimos lygiosios?',
-                style: GoogleFonts.bebasNeue(
-                  color: QortDesignSystem.textSecondary,
-                  fontSize: 13,
-                  letterSpacing: 1,
-                ),
-              ),
-              Switch(
-                value: _draft['allow_ties'] == true,
-                activeThumbColor: QortDesignSystem.training,
-                onChanged: (v) => setState(() => _draft['allow_ties'] = v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 28),
-          Text(
-            'Taškų sistema',
-            style: GoogleFonts.bebasNeue(
-              color: Colors.orange,
-              fontSize: 13,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Pergalė',
-            style: TextStyle(
-              color: QortColors.textSecondary,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _wizardDropdown(
-            value: (_draft['points_for_win'] ?? 3).toString(),
-            items: const ['1', '2', '3', '4', '5'],
-            onChanged: (v) =>
-                setState(() => _draft['points_for_win'] = int.parse(v!)),
-          ),
-          if (_draft['allow_ties'] == true) ...[
-            const SizedBox(height: 20),
-            const Text(
-              'Lygiosios',
-              style: TextStyle(
-                color: QortColors.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _wizardDropdown(
-              value: (_draft['points_for_tie'] ?? 1).toString(),
-              items: const ['0', '1', '2'],
-              onChanged: (v) =>
-                  setState(() => _draft['points_for_tie'] = int.parse(v!)),
-            ),
-          ],
-          const SizedBox(height: 20),
-          const Text(
-            'Pralaimėjimas',
-            style: TextStyle(
-              color: QortColors.textSecondary,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _wizardDropdown(
-            value: (_draft['points_for_loss'] ?? 0).toString(),
-            items: const ['0', '1', '2'],
-            onChanged: (v) =>
-                setState(() => _draft['points_for_loss'] = int.parse(v!)),
-          ),
-        ],
-        if (_hasEliminationSettings) ...[
-          Text(
-            'Kiek vietų išžaisti?',
-            style: GoogleFonts.bebasNeue(
-              color: QortDesignSystem.textSecondary,
-              fontSize: 13,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _wizardDropdown(
-            value: _draft['playoff_places']?.toString() ?? 'Tik nugalėtoją',
-            items: widget.placesOptions,
-            onChanged: (v) => setState(() => _draft['playoff_places'] = v),
-          ),
-        ],
-        if (!_hasGroupSettings && !_hasEliminationSettings)
-          const Text(
-            'Šiam formatui papildomi nustatymai nereikalingi.',
-            style: TextStyle(color: QortColors.textSecondary, fontSize: 13),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildStep3Routing() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'KAS TOLIAU?',
-          style: GoogleFonts.bebasNeue(
-            color: QortColors.textPrimary,
-            fontSize: 22,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Nurodykite, kur keliauja laimėtojai ir pralaimėtojai po šio etapo.',
-          style: TextStyle(
-            color: QortColors.textSecondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'TURNYRO STRUKTŪRA',
-          style: GoogleFonts.bebasNeue(
-            color: QortDesignSystem.textMuted,
-            fontSize: 12,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 220,
-          child: _TournamentTreeDiagram(
-            savedStages: widget.existingStages,
-            draftStage: _draft,
-            pendingChildStages: _pendingChildStages,
-          ),
-        ),
-        const SizedBox(height: 24),
-        _buildRoutingChoiceSection(
-          title: '🏆 KUR KELIAUJA LAIMĖTOJAI?',
-          accent: QortDesignSystem.training,
-          modeKey: 'advance_mode',
-          targetKey: 'advance_to',
-          forAdvance: true,
-          options: const [
-            ('existing', 'Į esamą etapą'),
-            ('final', 'Čia finalas (turnyro pabaiga)'),
-            ('create_now', 'Sukurti naują etapą dabar'),
-            ('later', 'Sukursiu sekantį etapą vėliau'),
-          ],
-        ),
-        const SizedBox(height: 24),
-        _buildRoutingChoiceSection(
-          title: '💔 KUR KELIAUJA PRALAIMĖTOJAI?',
-          accent: QortDesignSystem.error,
-          modeKey: 'drop_mode',
-          targetKey: 'drop_to',
-          forAdvance: false,
-          options: const [
-            ('existing', 'Į esamą etapą (paguoda / kitas)'),
-            ('out', 'Iškrenta iš turnyro'),
-            ('create_now', 'Sukurti naują etapą dabar'),
-            ('later', 'Sukursiu sekantį etapą vėliau'),
-          ],
-        ),
-      ],
-    );
-  }
-
-  String _routingSummaryLine(String fieldKey, {required bool forAdvance}) {
-    final modeKey = forAdvance ? 'advance_mode' : 'drop_mode';
-    final mode = _draft[modeKey]?.toString();
-    if (mode == 'later') return 'Sukursiu sekantį etapą vėliau';
-    if (mode == 'final' || (mode == null && !forAdvance && (_draft[fieldKey]?.toString() ?? 'none') == 'none')) {
-      if (forAdvance) return 'Niekur — finalas (čia baigiasi kelias)';
-    }
-    if (mode == 'out') return 'Niekur — iškrenta iš turnyro';
-
-    final targetId = _draft[fieldKey]?.toString() ?? 'none';
-    if (targetId == 'none') {
-      return forAdvance
-          ? 'Niekur — finalas (čia baigiasi kelias)'
-          : 'Niekur — iškrenta iš turnyro';
-    }
-    if (targetId == 'later') return 'Sukursiu sekantį etapą vėliau';
-    return widget.routingTargetLabelForId(
-          targetId,
-          _extraStagesForRouting,
-        ) ??
-        '(nerastas etapas)';
-  }
-
-  String _settingsSummary() {
-    if (_skipFormatSettingsStep) {
-      return 'Ladder — papildomi nustatymai nereikalingi';
-    }
-    if (_hasGroupSettings) {
-      final ties = _draft['allow_ties'] == true;
-      final tiePts = _draft['points_for_tie'] ?? 1;
-      final tiePart = ties ? '/$tiePts' : '';
-      return '${_draft['group_count'] ?? 2} grupės, '
-          '${_draft['advancing_players'] ?? 2} išeina, '
-          'taškai ${_draft['points_for_win'] ?? 3}$tiePart/${_draft['points_for_loss'] ?? 0}';
-    }
-    if (_hasEliminationSettings) {
-      return _draft['playoff_places']?.toString() ?? 'Tik nugalėtoją';
-    }
-    return '—';
-  }
-
-  Widget _reviewRow(String label, String value, {Color? valueColor}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: QortColors.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                color: valueColor ?? QortColors.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStep4Review() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'PERŽIŪRA',
-          style: GoogleFonts.bebasNeue(
-            color: QortColors.textPrimary,
-            fontSize: 22,
-            letterSpacing: 1,
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Patikrinkite pasirinkimus prieš pridedant etapą.',
-          style: TextStyle(
-            color: QortColors.textSecondary,
-            fontSize: 13,
-          ),
-        ),
-        const SizedBox(height: 24),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: QortColors.background,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: QortColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _reviewRow('Pavadinimas', _draft['name']?.toString() ?? '—'),
-              _reviewRow('Formatas', _format),
-              _reviewRow('Nustatymai', _settingsSummary()),
-              _reviewRow(
-                '🏆 Laimėtojai →',
-                _routingSummaryLine('advance_to', forAdvance: true),
-                valueColor: QortDesignSystem.training,
-              ),
-              _reviewRow(
-                '💔 Pralaimėtojai →',
-                _routingSummaryLine('drop_to', forAdvance: false),
-                valueColor: QortDesignSystem.error,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStepBody() {
-    switch (_step) {
-      case 0:
-        return _buildStep1Basic();
-      case 1:
-        return _buildStep2FormatSettings();
-      case 2:
-        return _buildStep3Routing();
-      case 3:
-        return _buildStep4Review();
-      default:
-        return const SizedBox.shrink();
-    }
-  }
-
-  Widget _buildNavBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-      decoration: BoxDecoration(
-        color: QortColors.surface,
-        border: Border(top: BorderSide(color: QortDesignSystem.borderSubtle)),
-      ),
-      child: Row(
-        children: [
-          if (_step == 0)
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text(
-                'Atšaukti',
-                style: TextStyle(color: QortColors.textSecondary),
-              ),
-            )
-          else
-            TextButton.icon(
-              onPressed: _goBack,
-              icon: const Icon(LucideIcons.arrowLeft, size: 16),
-              label: const Text('Atgal'),
-              style: TextButton.styleFrom(
-                foregroundColor: QortColors.textSecondary,
-              ),
-            ),
-          const Spacer(),
-          if (_step < 3)
-            ElevatedButton.icon(
-              onPressed: _goNext,
-              icon: const Icon(LucideIcons.arrowRight, size: 16),
-              label: const Text('Pirmyn'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: QortDesignSystem.training,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
-                ),
-              ),
-            )
-          else
-            ElevatedButton.icon(
-              onPressed: _confirmAdd,
-              icon: const Icon(LucideIcons.check, size: 16),
-              label: const Text('PRIDĖTI ETAPĄ'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: QortDesignSystem.training,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 8),
-        Center(
-          child: Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: QortDesignSystem.borderDefault,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'NAUJAS ETAPAS',
-                  style: GoogleFonts.bebasNeue(
-                    color: QortColors.textPrimary,
-                    fontSize: 22,
-                    letterSpacing: 1,
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(LucideIcons.x, color: QortColors.textSecondary),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          ),
-        ),
-        Text(
-          widget.division,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: QortDesignSystem.textMuted,
-            fontSize: 12,
-          ),
-        ),
-        _buildStepIndicator(),
-        const Divider(height: 1, color: QortColors.border),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-            child: _buildStepBody(),
-          ),
-        ),
-        _buildNavBar(),
-      ],
     );
   }
 }

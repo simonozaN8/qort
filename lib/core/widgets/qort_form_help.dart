@@ -99,8 +99,6 @@ class QortFormHelpTexts {
       'RP fondas turnyrui. AUTO = dalyvių sk. × 10. Juostos: 1v 25%, 2v 15%, 3–4 8%, … visi gauna min. 1 RP.';
 
   // —— Valdymo pultas: diviziono etapai ——
-  static const stageFormat =
-      'Etapo logika: grupės (Round Robin), Šveicarijos, atkrintamosios, kvalifikacija ar paguodos etapas.';
   static const stageScheduling =
       'Tik žaidėjai: patys tariasi ir įveda rezultatą. Mišrus: rezultatą gali '
       'įvesti ir dalyviai, ir organizatorius, tinka savaitgalio turnyrui keliose '
@@ -110,29 +108,32 @@ class QortFormHelpTexts {
       'laiką jis gali patvirtinti arba apskųsti. Vėliau rezultatas užskaitomas ir '
       'apskųsti nebegalima, bet organizatorius jį vis dar gali pataisyti.';
   static const stageStartDate =
-      'Etapo pradžios data tęstiniams turnyrams. Tuščia — etapas be fiksuoto termino.';
+      'Etapo pradžia. Nebūtina, praverčia ilgam turnyrui.';
   static const stageEndDate =
-      'Etapo pabaigos data. Naudinga riboti registraciją ar grupių etapą kalendoriuje.';
+      'Etapo pabaiga. Artėjant jai pultas primins apie nesužaistus mačus. '
+      'Piramidę ši data užbaigia.';
   static const stageGroupCount =
       'Į kiek grupių padalinti dalyvius. Paskirstoma atsitiktinai ir po lygiai. Jei dalyvių per mažai, grupių bus mažiau, kad niekas neliktų vienas.';
   static const stageSwissRounds =
       'Automatiškai — tiek ratų, kad liktų vienas be pralaimėjimų (16 dalyvių — 4). Tie patys varžovai nesikartoja.';
   static const stageAdvancing =
-      'Kiek geriausių iš kiekvienos grupės patenka į kitą etapą ar atkrintamąsias.';
-  static const stageAllowTies =
-      'Jei įjungta — grupėje leidžiamos lygiosios; atsiranda taškai už lygiąsias.';
+      'Kiek geriausių žais kitame etape. Prieš perduodami toliau dar matysite '
+      'visą sąrašą ir galėsite ką nors perkelti.';
   static const stagePointsWin =
-      'Taškai lentelėje už pergalę grupėje (pvz. 3 kaip futbolo sistema).';
+      'Kiek taškų lentelėje duoda pergalė. Dažniausiai 3 arba 2.';
   static const stagePointsTie =
-      'Taškai už lygiąsias grupėje (dažniausiai 1).';
+      'Kiek taškų lentelėje duoda lygiosios. Dažniausiai 1.';
   static const stagePointsLoss =
-      'Taškai už pralaimėjimą (dažnai 0).';
+      'Kiek taškų lentelėje duoda pralaimėjimas. Dažniausiai 0. Su 1 tašku '
+      'labiau vertinami tie, kurie sužaidžia daugiau mačų.';
   static const stagePlayoffPlaces =
-      'Kiek vietų žaidžia atkrintamųjų medyje (tik nugalėtojas, top 3, top 8 ir pan.).';
+      'Vietų mačai suteikia pralaimėjusiems dar vieną mačą. Mačui dėl 3 vietos '
+      'reikia bent 4 dalyvių, dėl 5 ir 7 vietos – bent 8.';
   static const stageAdvanceTo =
-      'Kur automatiškiai keliauja laimėtojai / išeinantys po šio etapo (kitas etapas arba „Nėra“).';
+      'Kuriame etape geriausi žais toliau. Dalyvius perduosite patys, kai '
+      'etapas baigsis.';
   static const stageDropTo =
-      'Kur keliauja pralaimėtojai — pvz. į paguodos turnyrą arba išmetami.';
+      'Kiti gali žaisti paguodos turnyrą arba baigti šiame etape.';
   static const adminVenueType =
       'Kaip sistemoje vadinsime vietas (kortas, aikštelė, ringas). Matoma tvarkaraštyje ir mačuose.';
 }

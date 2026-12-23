@@ -4,17 +4,20 @@ import 'tournament_engine.dart';
 /// Kas etape veda rezultatus ir derina laikus. Organizatorius rezultatą gali
 /// įvesti ar pataisyti visada.
 enum StageMode {
-  players('Tik Žaidėjai (Patys tariasi)'),
+  players('Tik Žaidėjai (Patys tariasi)', 'Patys dalyviai'),
 
   /// Savaitgalio turnyrams su daug aikštelių: rezultatą įveda, kas pirmas
   /// spėja — dalyviai arba organizatorius.
-  mixed('Mišrus (Dalyviai ir organizatorius)'),
-  organizer('Organizatorius (Veda viską)');
+  mixed('Mišrus (Dalyviai ir organizatorius)', 'Dalyviai ir organizatorius'),
+  organizer('Organizatorius (Veda viską)', 'Tik organizatorius');
 
-  const StageMode(this.label);
+  const StageMode(this.label, this.title);
 
   /// Taip režimas įrašomas `stages_config.scheduling_type`.
   final String label;
+
+  /// Taip rodomas organizatoriui.
+  final String title;
 
   static StageMode of(Map? stage) {
     final type = stage?['scheduling_type']?.toString() ?? '';
