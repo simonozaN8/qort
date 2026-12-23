@@ -181,8 +181,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
   }
 
-  /// Ginčas ir paskyrimas padėjėju atidaro pultą, kiti pranešimai — turnyro
-  /// mačus.
+  /// Organizatoriui skirti pranešimai atidaro pultą, turnyro pabaiga — lentelę,
+  /// kiti — turnyro mačus.
   Future<void> _openTournamentNotification(Map<String, dynamic> notif) async {
     try {
       final supabase = Supabase.instance.client;
@@ -213,14 +213,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => const {'match_dispute', 'tournament_helper', 'match_absence'}
-                  .contains(notif['type'])
+          builder: (_) => const {
+            'match_dispute',
+            'tournament_helper',
+            'match_absence',
+            'tournament_progress',
+          }.contains(notif['type'])
               ? AdminTournamentControlScreen(
                   tournament: Map<String, dynamic>.from(tRow as Map),
                 )
               : TournamentDetailScreen(
                   tournament: Map<String, dynamic>.from(tRow as Map),
-                  initialTabIndex: 3,
+                  initialTabIndex:
+                      notif['type'] == 'tournament_finished' ? 1 : 3,
                 ),
         ),
       );

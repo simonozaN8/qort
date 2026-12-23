@@ -32,6 +32,7 @@ class OrganizerOverviewView extends StatelessWidget {
     required this.onFinish,
     this.onHelpers,
     this.helper = false,
+    this.noRp = false,
     this.extra = const [],
   });
 
@@ -48,6 +49,9 @@ class OrganizerOverviewView extends StatelessWidget {
 
   /// Padėjėjas mato tą pačią eigą, bet tik mačų vedimo veiksmus.
   final bool helper;
+
+  /// Vien besikeičiančios poros: RP neskiriami.
+  final bool noRp;
 
   /// Papildomos kortelės po dėmesio sąrašo.
   final List<Widget> extra;
@@ -277,7 +281,8 @@ class OrganizerOverviewView extends StatelessWidget {
         ),
       OrganizerStep.closed => cancelled
           ? ('Turnyras atšauktas', 'Vietos ir RP neskirstomi.', null)
-          : ('Turnyras baigtas', 'Vietos ir RP išdalinti.', 'Atidaryti mačus'),
+          : ('Turnyras baigtas', noRp ? 'Vietos patvirtintos.' : 'Vietos ir RP išdalinti.',
+              'Atidaryti mačus'),
     };
   }
 

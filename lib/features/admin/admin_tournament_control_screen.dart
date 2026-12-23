@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/theme/notification_bell.dart';
 import '../../core/theme/qort_colors.dart';
 import '../../core/theme/qort_design_system.dart';
 import '../../core/theme/qort_palette_extension.dart';
@@ -143,6 +144,75 @@ class _AdminTournamentControlScreenState
     _venueTypes = List.from(_defaultVenueTypes);
     _loadIsSuperAdmin();
     _loadData();
+    NotificationBell.changes.addListener(_refreshLive);
+    _liveTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => _refreshLive());
+  }
+
+  Timer? _liveTimer;
+  bool _refreshing = false;
+
+  @override
+  void dispose() {
+    NotificationBell.changes.removeListener(_refreshLive);
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Tyliai atnaujina mačus ir dalyvius, kol organizatorius žiūri eigą. Etapų
+  /// nustatymai neliečiami: jie gali būti dar neišsaugoti.
+  Future<void> _refreshLive() async {
+    const idle = {AppLifecycleState.paused, AppLifecycleState.hidden};
+    bool ready() =>
+        mounted &&
+        _loadedOnce &&
+        !_isLoading &&
+        const {_nowTab, _matchesTab, _participantsTab}.contains(_selectedTab) &&
+        ModalRoute.of(context)?.isCurrent == true;
+    if (_refreshing ||
+        !ready() ||
+        idle.contains(WidgetsBinding.instance.lifecycleState)) {
+      return;
+    }
+    _refreshing = true;
+    final before = _existingMatches;
+    final tId = widget.tournament['id'].toString();
+    final client = Supabase.instance.client;
+    try {
+      final (people, matches, row, rotation) = await (
+        client
+            .from('tournament_participants')
+            .select()
+            .eq('tournament_id', tId)
+            .limit(QueryLimits.tournamentParticipants)
+            .then((rows) => rows),
+        client
+            .from('matches')
+            .select()
+            .eq('tournament_id', tId)
+            .limit(QueryLimits.tournamentMatches)
+            .then((rows) => rows),
+        client
+            .from('tournaments')
+            .select('status, finished_at')
+            .eq('id', tId)
+            .maybeSingle()
+            .then((row) => row),
+        const RotationService().state(tId),
+      ).wait;
+      // Tuo metu pultas galėjo būti perkrautas arba atidarytas kitas langas.
+      if (!ready() || !identical(before, _existingMatches)) return;
+      setState(() {
+        _participants = people;
+        _existingMatches = matches;
+        _rotation = rotation;
+        if (row != null) widget.tournament.addAll(row);
+      });
+    } catch (_) {
+      // Be ryšio lieka tai, kas rodoma; bus bandoma dar kartą.
+    } finally {
+      _refreshing = false;
+    }
   }
 
   Future<void> _loadIsSuperAdmin() async {
@@ -721,7 +791,10 @@ class _AdminTournamentControlScreenState
     );
     if (!mounted) return;
     if (status == 'finished') {
-      _showSuccess('Turnyras užbaigtas, vietos ir RP išdalinti.');
+      _showSuccess(_noRp
+          ? 'Turnyras užbaigtas, dalyviai gaus pranešimą apie savo vietą.'
+          : 'Turnyras užbaigtas, vietos ir RP išdalinti. Dalyviai gaus '
+              'pranešimą.');
       if (_isSuperAdmin) unawaited(_checkTopAchievements(tournamentId));
     } else if (status == 'cancelled') {
       _showSuccess('Turnyras atšauktas, dalyviams išsiųstas pranešimas.');
@@ -3425,6 +3498,9 @@ class _AdminTournamentControlScreenState
         helper: _isHelper,
       );
 
+  /// Vien besikeičiančios poros: RP neskiriami.
+  bool get _noRp => _rotation.isNotEmpty && _existingMatches.isEmpty;
+
   Widget _buildOverview() {
     final now = DateTime.now();
     final overview = _overviewAt(now);
@@ -3449,6 +3525,7 @@ class _AdminTournamentControlScreenState
         ),
       ),
       helper: _isHelper,
+      noRp: _noRp,
       extra: [
         if (!_isHelper) ...[
           const SizedBox(height: 12),

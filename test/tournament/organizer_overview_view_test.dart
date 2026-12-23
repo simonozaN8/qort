@@ -137,4 +137,37 @@ void main() {
     expect(find.text('Laukiama grupių: 1'), findsOneWidget);
     expect(find.text('Sužaista grupių: 0 iš 1'), findsOneWidget);
   });
+
+  testWidgets('baigus be RP apie RP nerašoma', (t) async {
+    for (final noRp in [true, false]) {
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OrganizerOverviewView(
+              tournamentName: 'Taurė',
+              overview: OrganizerOverview.of(
+                closed: true,
+                stages: const [],
+                matches: const [],
+                participants: const [],
+                divisions: const ['Visi'],
+                hasFee: false,
+                now: now,
+              ),
+              now: now,
+              cancelled: false,
+              noRp: noRp,
+              onStep: (_, _) {},
+              onAlert: (_) {},
+              onSchedule: () {},
+              onBroadcast: () {},
+              onFinish: () {},
+            ),
+          ),
+        ),
+      ));
+      expect(find.text('Vietos patvirtintos.'),
+          noRp ? findsOneWidget : findsNothing);
+    }
+  });
 }
