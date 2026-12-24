@@ -312,6 +312,25 @@ class _RotationViewState extends State<RotationView> {
     final p = context.qortPalette;
     final secondary = TextStyle(color: p.textSecondary, height: 1.4);
     final fewer = s.table.any((r) => !r.enough);
+    final finalists = [
+      for (final r in s.table)
+        if (s.finalResults.containsKey(r.userId)) r,
+    ];
+    final others = [
+      for (final r in s.table)
+        if (!s.finalResults.containsKey(r.userId)) r,
+    ];
+    Widget title(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            text,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        );
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -326,8 +345,25 @@ class _RotationViewState extends State<RotationView> {
             ),
           )
         else ...[
-          for (final r in s.table) _row(s, r),
+          if (finalists.isNotEmpty) ...[
+            title('Finalas'),
+            for (final r in finalists) _row(s, r, s.finalResults[r.userId]),
+            const SizedBox(height: 8),
+            if (others.isNotEmpty) title('Kitos vietos'),
+          ],
+          for (final r in others) _row(s, r),
           const SizedBox(height: 4),
+          if (finalists.isNotEmpty || s.finalMeeting?.isDone == false)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                finalists.isNotEmpty
+                    ? 'Pirmas vietas lėmė tik finalo mačai, kitas – visi '
+                        'turnyro mačai.'
+                    : 'Pirmas vietas lems finalas.',
+                style: secondary,
+              ),
+            ),
           Text(
             s.scoring.sets
                 ? 'Vietą lemia laimėtų mačų dalis, o jai sutapus – setų ir '
@@ -349,7 +385,8 @@ class _RotationViewState extends State<RotationView> {
     );
   }
 
-  Widget _row(RotationStage s, RotationRow r) {
+  /// [last] — finalininko rezultatas finale: rodomas pirmas, nes lemia vietą.
+  Widget _row(RotationStage s, RotationRow r, [RotationResult? last]) {
     final p = context.qortPalette;
     final mine = r.userId == widget.userId;
     final text = r.enough ? p.textPrimary : p.textSecondary;
@@ -361,16 +398,26 @@ class _RotationViewState extends State<RotationView> {
             3 => const Color(0xFFC2773B),
             _ => null,
           };
-    final diff = r.points - r.against;
+    final (:games, :wins, :points, :against) = last ??
+        (games: r.games, wins: r.wins, points: r.points, against: r.against);
+    final diff = points - against;
+    String number(double v) => v.toStringAsFixed(1).replaceFirst('.', ',');
     final (value, unit) = s.scoring.sets
-        ? ('${r.wins} iš ${r.games}', 'laimėta')
-        : (r.average.toStringAsFixed(1).replaceFirst('.', ','), 'vidurkis');
-    final games = '${r.games} ${ltPlural(r.games, 'mačas', 'mačai', 'mačų')}';
+        ? ('$wins iš $games', last == null ? 'laimėta' : 'laimėta finale')
+        : (
+            number(last == null ? r.average : points / games),
+            last == null ? 'vidurkis' : 'vidurkis finale',
+          );
     final detail = s.scoring.sets
-        ? '${s.scoring.games ? 'Geimai' : 'Taškai'} ${r.points}:${r.against} '
+        ? '${s.scoring.games ? 'Geimai' : 'Taškai'} $points:$against '
             '(${diff > 0 ? '+' : ''}$diff)'
-        : '$games, ${r.points} '
-            '${ltPlural(r.points, 'taškas', 'taškai', 'taškų')}';
+        : '$games ${ltPlural(games, 'mačas', 'mačai', 'mačų')}, $points '
+            '${ltPlural(points, 'taškas', 'taškai', 'taškų')}';
+    final whole = last == null
+        ? null
+        : s.scoring.sets
+            ? 'Visame turnyre ${r.wins} iš ${r.games}'
+            : 'Visame turnyre vidurkis ${number(r.average)}';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -412,6 +459,11 @@ class _RotationViewState extends State<RotationView> {
                   detail,
                   style: TextStyle(color: p.textSecondary, fontSize: 13),
                 ),
+                if (whole != null)
+                  Text(
+                    whole,
+                    style: TextStyle(color: p.textSecondary, fontSize: 13),
+                  ),
               ],
             ),
           ),

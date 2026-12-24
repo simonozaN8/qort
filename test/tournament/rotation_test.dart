@@ -496,6 +496,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('lentelė po finalo: vietas lemia finalas', (tester) async {
+    RotationStage stage(String status) => RotationStage({
+          'stage': 'r',
+          'round': 2,
+          'rounds': 2,
+          'min_games': 3,
+          'scoring': {
+            'scoring': 'sets',
+            'sets_to_win': 2,
+            'set_to': 6,
+            'last_set_to': 10,
+            'set_unit': 'games',
+          },
+          'meetings': [
+            _meeting({
+              'round': 2,
+              'is_final': true,
+              'status': status,
+              'games': [
+                {'a': ['a', 'b'], 'b': ['c', 'd'], 's': [2, 0], 'sets': [[6, 4], [7, 6]]},
+                {'a': ['a', 'c'], 'b': ['b', 'd'], 's': [0, 2], 'sets': [[3, 6], [2, 6]]},
+                {'a': ['a', 'd'], 'b': ['b', 'c'], 's': [1, 2], 'sets': [[5, 7], [6, 2], [8, 10]]},
+              ],
+            }),
+          ],
+          'table': [
+            _row('b', 1, 6, 6),
+            _row('d', 2, 6, 2),
+            _row('a', 3, 6, 4),
+            _row('c', 4, 6, 2),
+            _row('e', 5, 6, 4),
+          ],
+        });
+    // Lemiamas setas iki 10 – kaip 1:0.
+    expect(stage('completed').finalResults, {
+      'a': (games: 3, wins: 1, points: 29, against: 32),
+      'b': (games: 3, wins: 3, points: 35, against: 26),
+      'c': (games: 3, wins: 1, points: 25, against: 36),
+      'd': (games: 3, wins: 1, points: 33, against: 28),
+    });
+    Future<void> table(String status) => show(
+          tester,
+          RotationView(
+            key: ValueKey(status),
+            tournamentId: 't',
+            stages: [_config],
+            userId: 'e',
+            show: RotationShow.table,
+            service: _Fake([stage(status)]),
+          ),
+        );
+    await table('open');
+    expect(find.text('Pirmas vietas lems finalas.'), findsOneWidget);
+    expect(find.text('Kitos vietos'), findsNothing);
+    await table('completed');
+    expect(find.text('Finalas'), findsOneWidget);
+    expect(find.text('Kitos vietos'), findsOneWidget);
+    expect(find.text('3 iš 3'), findsOneWidget);
+    expect(find.text('laimėta finale'), findsNWidgets(4));
+    expect(find.text('Geimai 33:28 (+5)'), findsOneWidget);
+    expect(find.text('Visame turnyre 4 iš 6'), findsOneWidget);
+    expect(find.textContaining('tik finalo mačai'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('etapo nustatymai', (tester) async {
     final stage = {..._config};
     await show(

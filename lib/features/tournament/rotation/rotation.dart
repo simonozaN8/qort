@@ -205,6 +205,8 @@ class RotationRow {
   final int place;
 }
 
+typedef RotationResult = ({int games, int wins, int points, int against});
+
 /// Etapo būsena iš `rotation_state`.
 class RotationStage {
   RotationStage(Map m)
@@ -231,6 +233,47 @@ class RotationStage {
   final MatchScoring scoring;
   final List<RotationMeeting> meetings;
   final List<RotationRow> table;
+
+  RotationMeeting? get finalMeeting =>
+      meetings.where((m) => m.isFinal).firstOrNull;
+
+  /// Finalininkų rezultatai vien finale: jie lemia pirmas vietas. Tuščia, kol
+  /// finalas neužskaitytas. Skaičiuojama kaip serveryje: trumpas lemiamas
+  /// setas yra 1:0.
+  late final Map<String, RotationResult> finalResults = () {
+    final m = finalMeeting;
+    final results = <String, RotationResult>{};
+    if (m == null || m.status != 'completed') return results;
+    for (final g in m.games) {
+      final score = g.score;
+      if (score == null) continue;
+      var own = 0;
+      var other = 0;
+      for (final (i, (a, b)) in m.detailOf(g).indexed) {
+        final short = scoring.sets &&
+            scoring.lastSetTo > scoring.setTo &&
+            i > 0 &&
+            i == 2 * scoring.setsToWin - 2;
+        own += short ? (a > b ? 1 : 0) : a;
+        other += short ? (b > a ? 1 : 0) : b;
+      }
+      void add(List<String> ids, bool won, int points, int against) {
+        for (final id in ids) {
+          final r = results[id];
+          results[id] = (
+            games: (r?.games ?? 0) + 1,
+            wins: (r?.wins ?? 0) + (won ? 1 : 0),
+            points: (r?.points ?? 0) + points,
+            against: (r?.against ?? 0) + against,
+          );
+        }
+      }
+
+      add(g.a, score.$1 > score.$2, own, other);
+      add(g.b, score.$2 > score.$1, other, own);
+    }
+    return results;
+  }();
 
   int get unfinished =>
       meetings.where((m) => m.round == round && !m.isDone).length;

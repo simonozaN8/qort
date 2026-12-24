@@ -60,6 +60,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   late TabController _tabController;
   List<dynamic> _participants = [];
   List<dynamic> _matches = [];
+
+  /// Jau paskirtas į besikeičiančių porų grupę.
+  bool _playsRotation = false;
   String _matchFormat = "Standard";
   bool _isLoading = true;
   String? _currentUserId;
@@ -158,6 +161,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       setState(() {
         _participants = cached.participants;
         _matches = cached.matches;
+        _playsRotation = cached.playsRotation;
         _tournamentStatus = cached.status ?? _tournamentStatus;
         _pricingTiers = cached.tiers;
         _eventRules = cached.eventRules;
@@ -227,6 +231,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
               .maybeSingle()
         else
           Future<Map<String, dynamic>?>.value(null),
+        _loadPlaysRotation(tId),
       ];
 
       final results = await Future.wait(futures);
@@ -243,6 +248,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       var tiers = results[5] as List<PricingTier>;
       final evRow = results[6] as Map<String, dynamic>?;
       final eventRules = evRow?['rules']?.toString();
+      final playsRotation = results[7] as bool;
 
       bool amIIn = false;
       if (_currentUserId != null) {
@@ -272,6 +278,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       _detailCache[tId] = _TournamentDetailCache(
         participants: pData,
         matches: mData,
+        playsRotation: playsRotation,
         status: freshStatus,
         tiers: tiers,
         eventRules: eventRules,
@@ -282,6 +289,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         setState(() {
           _participants = pData;
           _matches = mData;
+          _playsRotation = playsRotation;
           if (freshStatus != null && freshStatus.isNotEmpty) {
             _tournamentStatus = freshStatus;
           }
@@ -303,6 +311,20 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     } catch (e, st) {
       debugPrint('[tournament] load ERROR: $e\n$st');
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<bool> _loadPlaysRotation(String tId) async {
+    if (_currentUserId == null || !hasRotation(_stages)) return false;
+    try {
+      return await Supabase.instance.client.rpc(
+            'qort_plays_rotation',
+            params: {'p_tournament_id': tId, 'p_user_id': _currentUserId},
+          ) ==
+          true;
+    } catch (e) {
+      debugPrint('[tournament] rotation check error: $e');
+      return false;
     }
   }
 
@@ -338,6 +360,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         _detailCache[tId] = _TournamentDetailCache(
           participants: cached.participants,
           matches: mData,
+          playsRotation: cached.playsRotation,
           status: cached.status,
           tiers: cached.tiers,
           eventRules: cached.eventRules,
@@ -536,7 +559,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       final closed = widget.tournament['finished_at'] != null ||
           const {'finished', 'cancelled', 'archived'}
               .contains(_tournamentStatus);
-      if (closed || _matches.isNotEmpty) return const SizedBox.shrink();
+      if (closed || _matches.isNotEmpty || _playsRotation) {
+        return const SizedBox.shrink();
+      }
       return ElevatedButton(
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.transparent,
@@ -1129,7 +1154,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 
   Future<void> _leaveTournament() async {
     if (_currentUserId == null) return;
-    if (_matches.isNotEmpty) {
+    if (_matches.isNotEmpty || _playsRotation) {
       _showError("Turnyras jau prasidėjo, pasitraukti negalima.");
       return;
     }
@@ -2179,6 +2204,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 class _TournamentDetailCache {
   final List<dynamic> participants;
   final List<dynamic> matches;
+  final bool playsRotation;
   final String? status;
   final List<PricingTier> tiers;
   final String? eventRules;
@@ -2187,6 +2213,7 @@ class _TournamentDetailCache {
   _TournamentDetailCache({
     required this.participants,
     required this.matches,
+    required this.playsRotation,
     required this.status,
     required this.tiers,
     required this.eventRules,
